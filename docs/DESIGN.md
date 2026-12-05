@@ -311,7 +311,7 @@
 | `id` | `uuid PK DEFAULT gen_random_uuid()` | 고정 | |
 | `contest_id` | `uuid NOT NULL → qz_contests(id) ON DELETE CASCADE` | 고정 | |
 | `body` | `text NOT NULL` | 고정 | 본문. `question-body` |
-| `choices` | `text[] NOT NULL CHECK (array_length(choices,1) = 4)` | 고정 | 선택지 4개 배열. **4지선다** (2.2-1, 2.7.3) |
+| `choices` | `text[] NOT NULL CHECK (array_length(choices,1) = 4)` + **원소에 NULL 금지** 〔2026-12-05 추가〕 | 고정 | 선택지 4개 배열. **4지선다** (2.2-1, 2.7.3) |
 | `correct_choice` | `smallint NOT NULL CHECK (correct_choice BETWEEN 1 AND 4)` | 고정 | **섞기 전** 출제자가 넣은 순서의 번호 (2.7.3) |
 | `approved` | `boolean NOT NULL DEFAULT false` | 고정 | 저장하면 초안(`false`), 승인하면 `true` (2.2-2) |
 | `criterion` | `text NOT NULL DEFAULT ''` | 더함 | 판단 기준. `question-criterion` (2.5-3, 2.5-4) |
@@ -320,6 +320,14 @@
 | `origin` | `text NOT NULL DEFAULT 'manual' CHECK (origin IN ('manual','ai'))` | 더함 | 손 입력인지 AI 초안인지. 보고서에서 AI 초안 기능을 설명할 때 쓴다 |
 | `created_at` | `timestamptz NOT NULL DEFAULT now()` | 더함 | 초안 목록 정렬 |
 
+- **`choices` 원소에 NULL 을 넣지 못하게 CHECK 를 하나 더 둔다** 〔2026-12-05 추가〕. 길이
+  검사만으로는 `{'가','나','다',NULL}` 이 통과한다. 그러면 T5 승인 조건 ④의
+  `count(DISTINCT c)` 가 NULL 을 세지 않아 3 이 되고 「선택지 4개가 서로 달라야 한다」는
+  문구가 뜬다 — **승인은 막히지만 원인을 잘못 가리킨다.** 출제자가 중복을 찾느라 시간을
+  버리므로 표에서 먼저 막는다. 검사식은 `choices[1] IS NOT NULL AND … AND choices[4] IS NOT
+  NULL` 이다. `array_position(choices, NULL) IS NULL` 로도 쓸 수 있으나 그 함수가 CHECK 에
+  쓸 수 있는 **불변 함수인지 확인하지 않았으므로**(〔확인 전〕) 첨자 비교만 쓴다. 길이
+  검사가 4를 보장하니 1~4 를 다 보면 충분하다. → TEST-PLAN **E25**
 - `choices`를 `text[]`로 둔다 〔클로드 판단〕. 공고 2.7.3항이 「`text[]` 또는 `jsonb` 배열」을
   모두 허용한다. `text[]`가 길이 검사(`array_length = 4`)와 상이 검사를 SQL로 쓰기 쉽다.
 - **AI가 만든 초안도 손으로 넣은 초안과 같은 테이블·같은 열에 들어간다.** 구분은 `origin`
@@ -362,6 +370,7 @@
 | `qz_contests CHECK (ends_at - starts_at BETWEEN interval '6 minutes' AND interval '24 hours')` | 대회 길이 6분~24시간 (2.2-3) |
 | `qz_questions CHECK (correct_choice BETWEEN 1 AND 4)` / `qz_responses CHECK (choice BETWEEN 1 AND 4)` | 1~4 범위 (2.7.3) |
 | `qz_questions CHECK (array_length(choices,1) = 4)` | 4지선다 (2.2-1) |
+| `qz_questions CHECK (choices[1..4] IS NOT NULL)` 〔2026-12-05 추가〕 | 선택지에 **빈 칸(NULL)** 이 섞이지 않게 (아래 설명) |
 | `qz_profiles CHECK (role IN ('setter','player'))` | 역할 값 고정 (2.1) |
 | `qz_attempts CHECK (submitted_at IS NULL OR submitted_at >= started_at)` | 제출이 시작보다 앞설 수 없다 |
 | `qz_attempts CHECK ((submitted_at IS NULL) = (score IS NULL))` | 미제출인데 점수가 있거나 그 반대인 상태를 못 만든다 |
@@ -420,9 +429,10 @@ is_late boolean GENERATED ALWAYS AS (
 | T3 | `qz_questions` BEFORE INSERT / UPDATE / DELETE | 그 문항이 속한 대회의 `starts_at`이 지났으면 **모두 거부**(추가·삭제·수정·승인·승인 취소) | 2.2-3 |
 | T4 | `qz_profiles` BEFORE UPDATE | `role` 또는 `user_id`가 바뀌면 거부 | 2.1, 2.3-5 |
 | T5 | `qz_questions` BEFORE UPDATE | `approved`를 `false → true`로 바꿀 때 **승인 4조건**을 검사해 어기면 거부 | 2.5-3 |
-| T6 | `qz_attempts` BEFORE UPDATE | `started_at`·`contest_id`·`player_id` 변경 거부. `submitted_at`과 `score`는 **NULL일 때 한 번만** 쓸 수 있고, 이미 값이 있으면 거부 | 2.2-4, 2.3-5 |
+| T6 | `qz_attempts` BEFORE UPDATE | `started_at`·`contest_id`·`player_id`·**`question_order`·`choice_order`** 변경 거부 〔뒤 둘은 2026-12-05 추가〕. `submitted_at`과 `score`는 **NULL일 때 한 번만** 쓸 수 있고, 이미 값이 있으면 거부 | 2.2-4, 2.2-7, 2.3-5 |
 | T7 | `qz_attempts` BEFORE UPDATE | `leave_count`는 **그대로이거나 정확히 1 증가**만 허용(`NEW.leave_count = OLD.leave_count OR NEW.leave_count = OLD.leave_count + 1`). 감소·0 되돌리기·2 이상 증가 거부 | 2.2-8, 2.3-5 |
 | T8 | `qz_responses` BEFORE UPDATE / DELETE | 모두 거부. 제출한 답안은 고칠 수 없다 | 2.2-4, 2.3-5 |
+| T9 | `qz_responses` BEFORE INSERT 〔2026-12-05 더함〕 | ① 그 응시를 `FOR UPDATE`로 잠그고, ② `submitted_at`이 **이미 있으면 거부**(제출 뒤 답안 추가), ③ 문항이 **그 응시 대회의 문항**이 아니면 거부, ④ 문항이 `question_order`에 **없으면 거부** | 2.2-4, 2.2-7 |
 
 - **T2의 ⓑ 조건을 왜 더했나** 〔2026-12-05 추가, `db/schema.sql` 자체 검토에서 찾음〕.
   T1은 BEFORE **INSERT** 만이고, ⓐ는 `OLD.starts_at`이 **이미 지난** 대회만 지킨다. 그래서
@@ -439,10 +449,49 @@ is_late boolean GENERATED ALWAYS AS (
 - **T7을 「1 증가만」으로 쓰면 안 된다.** 제출 UPDATE(10.1절 3-a)는 `leave_count`를 건드리지
   않으므로, 「반드시 1 증가」로 쓰면 **제출이 트리거에 막힌다.** 그래서 「그대로이거나 1 증가」로
   적는다. (5.8절 모순 점검 ①에서 찾은 것)
+- **T6이 섞은 순서도 묶는다** 〔2026-12-05 추가〕. 4.2절은 `question_order`·`choice_order` 를
+  「저장해 두므로 새로 고쳐도 같은 순서」(2.2-4, 2.2-7)로 적는데, 트리거에 그 겹이 없어
+  **응시 중에 섞은 순서를 바꾸는 길이 DB 쪽에서 비어 있었다.** 두 열이 **바뀔 때만** 거부한다.
+  - **정상 흐름을 막지 않는다.** `qz_attempts` 를 쓰는 길은 세 개뿐이고 — 응시 시작 INSERT
+    (9.2절 9번, UPDATE 가 아니다), 이탈 기록 UPDATE(9.5절, `leave_count` 만), 제출
+    UPDATE(10.1절 3-a, `submitted_at`·`score` 만) — **뒤 둘은 이 두 열을 건드리지 않는다.**
+    「반드시 같아야 한다」가 아니라 「바뀌면 거부」로 적어 T7·T2ⓑ 에서 겪은 함정을 피한다.
+  - **〔확인 전〕** 실제로 거부하는지, 그리고 제출이 그대로 되는지는 확인하지 않았다
+    → TEST-PLAN **E24**(거부)와 **E19**(제출 회귀).
+- **T9를 왜 더했나** 〔2026-12-05 추가, D2·D3〕. T8은 UPDATE/DELETE만 막아, **제출한 뒤에
+  아직 답하지 않았던 문항에 답을 새로 넣는** 길과 **다른 대회 문항에 답하는** 길이 열려
+  있었다. 점수는 T6이 묶으므로 순위는 틀어지지 않지만, 「내 답안」에 **채점되지 않은 답**이
+  보인다. 둘 다 공고 2.2절 4·7번이 금지하는 것이라 **공고에 없는 제한이 아니다.**
+  - **T8과 겹치지 않는다.** T8은 UPDATE/DELETE, T9는 INSERT로 **때가 다르다.** 같은 때에
+    두 BEFORE 트리거가 도는 자리가 아니므로 이름 순서 규칙과 무관하다.
+  - **정상 제출을 막지 않는다.** 10.1절의 제출 함수는 답안 INSERT(⑤)를 제출 시각
+    UPDATE(⑥)보다 **먼저** 하므로, T9가 도는 자리에서 `submitted_at`은 아직 NULL이다.
+    **순서가 뒤바뀌면 모든 정상 제출이 막힌다** — 10.1절의 ⑤·⑥ 순서를 바꾸지 말 것.
+  - **잠금이 겹쳐도 교착하지 않는다.** 제출 함수가 ①에서 이미 그 응시 행을 쥐고 있으므로,
+    T9의 `FOR UPDATE`는 **같은 트랜잭션의 재잠금**이라 그냥 지나간다. 다른 트랜잭션이
+    쥐고 있으면 기다린다 — 그것이 동시 제출을 가르는 자리다.
+  - **〔확인 전〕** → TEST-PLAN **E28**(제출 뒤 추가 거부) · **E29**(부분 실패 롤백) ·
+    **E26**(정상 제출 회귀)
 - **트리거 이름을 붙이는 규칙**: 같은 테이블·같은 때에 BEFORE 트리거가 여러 개면 Postgres는
   **이름의 알파벳 순서**로 실행한다. `qz_questions`에는 T3(때 검사)와 T5(승인 4조건)가 함께
   걸리므로, 때 검사가 먼저 나오도록 `t3_…`·`t5_…`처럼 이름을 붙인다. 둘 다 거부하므로 결과는
   같지만, 오류 문구가 또렷해진다.
+- **트리거 때문에 지우기가 막힌다 — 그대로 둔다** 〔제출자 결정 2026-12-05〕. 세 길이 겹쳐,
+  한 번 들어간 **응시(`qz_attempts`)와 답안(`qz_responses`)은 어떤 롤로도 지울 수 없다.**
+  `postgres` 도 트리거를 끄지 않으면 못 지운다.
+  - 대회 DELETE → `qz_questions` 가 `ON DELETE CASCADE`(4.2절) → T3 이 부모 대회를 읽으려
+    하지만 **이미 지워진 뒤**라 0행 → 거부.
+  - 응시 DELETE → `qz_responses` 가 `ON DELETE CASCADE` → T8 은 `TG_OP` 를 가리지 않고
+    **무조건 거부**.
+  - `qz_attempts.contest_id` 에는 `ON DELETE` 가 없어, 응시가 있는 대회는 애초에 외래 키가
+    막는다.
+  - **스키마를 고치지 않는다.** 8.2절에 DELETE 경로가 없으므로 앱 동작에는 영향이 없고,
+    트리거가 연쇄 삭제를 통과시키게 고치면 secret 키로 대회를 지워 답안을 날리는 길이
+    열린다(공고 2.3절 5번과 반대 방향). 지우기 요구는 공고에 없다.
+  - **대신 운영 규칙을 둔다.** 시험으로 만든 대회는 제목 맨 앞에 `[시험]` 을 붙여 **지우지
+    않고 구분**한다. 채점 전에 깨끗한 DB가 필요하면 **표를 지우는 대신 Supabase 프로젝트를
+    새로 만든다**(3.3절에서 쓴 방법과 같다). 트리거를 끄는 `DISABLE TRIGGER` 는 쓰지 않는다
+    — 보안 설정을 임의로 끈 기록이 남는다. → TEST-PLAN 1절 주의, 11절
 
 T5의 승인 4조건 (공고 2.5절 3번 그대로):
 
@@ -664,7 +713,39 @@ ALTER TABLE qz_responses FORCE ROW LEVEL SECURITY;
    한 번으로 끝난다 — `public` 에 함수를 만들게 되면 그때 다시 회수해야 한다.
    실제 실행 순서는 `db/schema.sql` 이 기준이다: 0절(스키마·스키마 권한 회수) →
    1~2절(표·인덱스) → 3~4절(함수·트리거) → 5절(RLS) → 6절(테이블 권한) →
-   7절(함수 EXECUTE 회수) → 〔멈춤: E1·E9·E14·E18〕 → 8절(FORCE RLS).
+   7절(함수 EXECUTE 회수) → 〔멈춤: **E1·E9·E13·E14·E18·E30**〕 → 8절(FORCE RLS).
+   **E13 을 이 멈춤에 넣는다** 〔2026-12-05 추가〕. 7절의 `REVOKE EXECUTE … FROM PUBLIC` 은
+   `ensure_rls` 가 부르는 `public.rls_auto_enable()` 에도 걸린다. 그 뒤로 **DDL 이 아직
+   되는지** 보는 시험은 E13 하나뿐이고, 깨졌다면 우리 앱만이 아니라 **이 프로젝트의 모든 DDL
+   이 함께 막힌다.** 그래서 가장 이른 자리에서 알아야 한다(아래 「아직 확인하지 않은 것」의
+   `ensure_rls` 항목이 그 시험이다). `db/schema.sql` 의 1부 끝 머리말에도 다섯이 적혀
+   있다(8판에서 맞췄다) — 그 파일 21줄과 1부 끝 배너. **E30**(제출 RPC 함수의 EXECUTE)도
+   같은 멈춤에 넣는다 〔9판 추가〕 — 그 부여를 빠뜨리면 **제출이 전부 실패한다.** E14와
+   같은 종류의 고장이다.
+8. **`REVOKE` 는 소유자가 아니면 오류가 아니라 경고만 내고 지나간다** 〔2026-12-05 추가〕.
+   Postgres는 GRANT 권한이 없는 객체에 대해 `WARNING: no privileges could be revoked for "…"`
+   를 내고 **문장을 성공으로 끝낸다.** 그러므로 5)·6-나) 단계를 돌릴 때 **출력의 경고까지
+   읽어야 한다.** 경고가 하나라도 있으면 그 함수의 EXECUTE 는 그대로 남아 있고, 그 상태로
+   「막았다」고 적으면 사실과 다른 보고가 된다(공고 3.2절 8번).
+   - 2026-12-05 조회에서 `public.rls_auto_enable()` 의 소유자는 **`postgres`** 였다(위 조회
+     표). SQL 편집기도 `postgres` 로 접속하므로 **그 함수에는 회수가 걸릴 것으로 본다.**
+     다만 적용 시점에 `public` 에 다른 소유자의 함수가 더 있을 수 있어, 아래 ㄹ 조회를
+     적용 바로 전에 한 번 더 둔다. **〔확인 전〕** 경고가 실제로 나는지 보지 않았다.
+   - 확인 절차는 TEST-PLAN **E15**가 적는다 — 회수 뒤 `proacl` 만 보는 것이 아니라,
+     **회수를 실행한 그 출력의 경고 유무**를 함께 증거로 남긴다.
+
+**적용 전 읽기 전용 사전 조회** 〔2026-12-05 추가〕. 아래 다섯 줄은 **`SELECT` 뿐**이고 데이터나
+설정을 바꾸지 않는다. 1부를 돌리기 **전에** 이것부터 보면, 실패했을 때 그 원인을 「설계가
+틀렸다」가 아니라 「전제가 다르다」로 가릴 수 있다. 시험 번호는 TEST-PLAN **E21~E23** 이다.
+**아래 조회는 2026-12-05 현재 하나도 실행하지 않았다.**
+
+| # | 무엇을 보나 | 조회 (`SELECT` 뿐) | 어긋나면 |
+|---|---|---|---|
+| ㄱ | `auth.users` 참조 권한 (**E21**) | `SELECT has_table_privilege('postgres','auth.users','REFERENCES');` | 거짓이면 4.2절 `qz_profiles.user_id` 의 외래 키를 만들 수 없고 1절 첫 `CREATE TABLE` 이 거부된다. **임의로 FK를 빼지 않고 제출자에게 알린다** |
+| ㄴ | 생성 열 식의 불변성 (**E22**) | `SELECT oid::regprocedure, provolatile FROM pg_proc WHERE proname IN ('extract','date_part','floor') AND pronamespace = 'pg_catalog'::regnamespace ORDER BY 1;` | 쓰는 식이 `i`(immutable)가 아니면 4.4절 생성 열이 `CREATE TABLE` 에서 거부된다. 4.4절이 적어 둔 대안(보통 열 + 트리거로 UPDATE 차단)으로 간다 |
+| ㄷ | 표를 만들 롤 (**E22**) | `SELECT current_user, session_user;` | `postgres` 가 아니면 위 2)·3) 단계의 기본 권한 전제가 갈린다(「아직 확인하지 않은 것」 3번째 항목) |
+| ㄹ | `public` 스키마 함수의 소유자 (**E23**) | `SELECT proname, proowner::regrole, proacl FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY proname;` | 소유자가 `postgres` 가 아닌 함수가 있으면 5) 단계의 `REVOKE` 가 **그 함수에는 걸리지 않는다**(위 주의 8) |
+| ㅁ | 이벤트 트리거 (**E23**) | `SELECT evtname, evtevent, evtowner::regrole, evtenabled FROM pg_event_trigger ORDER BY evtname;` | 2026-12-05 조회와 달라졌으면 그 차이를 적는다. `ensure_rls` 가 꺼져 있으면 5절의 `ENABLE ROW LEVEL SECURITY` 가 유일한 방어가 된다 |
 
 - 〔확인할 것〕 Supabase는 `public` 스키마의 테이블에 `anon`·`authenticated` 권한을 기본으로
   주므로, **위 REVOKE가 실제로 적용되었는지** Supabase MCP로 테이블 권한을 조회해 확인한다.
@@ -816,6 +897,7 @@ RLS는 **테이블**에만 걸린다. Supabase가 브라우저에 열어 주는 
 | 입구 | 왜 위험한가 | 설계 |
 |---|---|---|
 | **`public` 스키마의 함수** (`/rest/v1/rpc/…`) | Postgres는 함수의 `EXECUTE`를 기본으로 `PUBLIC`에 준다. **4.5절의 트리거 함수도 `public`에 두면 브라우저가 RPC로 직접 부를 수 있다.** 트리거 함수가 검사만 하는 함수라도, 인수를 받는 함수를 노출하는 것은 그 자체가 입구다 | 트리거 함수를 **`public`이 아닌 전용 스키마 `qz_internal`에 둔다.** 그 스키마는 PostgREST에 노출하지 않는다. 더해서 `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated`와 `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated`를 건다. **`PUBLIC` 을 빼면 안 된다** — 2026-12-05 조회에서 Supabase 자신이 만든 `public.rls_auto_enable()` 의 `proacl` 이 `NULL`(= PUBLIC 에게 EXECUTE)이었다(5.2절 근거 표) |
+| **제출 RPC 함수 `public.qz_submit_attempt`** 〔2026-12-05 더함〕 | 위 칸의 원칙에 대한 **하나뿐인 예외다.** PostgREST가 `public`의 함수를 `/rest/v1/rpc/…`로 노출하므로, 이 함수의 주소 `/rest/v1/rpc/qz_submit_attempt`는 **존재한다.** 인수를 받는 함수이므로 노출 자체가 입구다 | **까닭**: PostgREST는 여러 문장을 한 트랜잭션으로 묶지 못해 제출을 함수 하나로 만들어야 하고(10.1절), `supabase-js`가 부를 수 있는 함수는 **노출된 스키마**에 있어야 한다. `qz_internal`에 두고 그 스키마를 노출하면 이 절의 뜻이 **더 크게** 깨진다. **대가를 치르는 방법**: 함수를 `SECURITY INVOKER` + `SET search_path = pg_catalog, public`로 만들고 표는 스키마까지 적는다(트리거 함수와 같은 규칙). `EXECUTE`를 `PUBLIC`·`anon`·`authenticated`에서 **이름을 들어 회수**하고 `service_role`에만 부여한다(5.2절 7-1-나). 그러면 `$PUB`이나 로그인 토큰으로 그 주소를 때려도 **권한 오류**다. 트리거가 아니라 보통 함수이므로 `EXECUTE` 검사가 **실제로 걸린다.** → TEST-PLAN **E30**(권한 상태) · **E31**(`$PUB` 호출 거부) · **E8**(함수 목록 전수) |
 | **뷰** | 뷰에는 RLS가 직접 걸리지 않는다. 뷰는 기본적으로 **뷰를 만든 사람의 권한**으로 돌아, 바탕 테이블의 RLS를 우회할 수 있다 | **뷰를 만들지 않는다.** 순위표도 서버가 조회문으로 읽는다(10.2절). 꼭 만들어야 하면 `WITH (security_invoker = true)`로 만들고 권한을 회수한다 |
 | **Supabase Auth API** (`/auth/v1/…`) | publishable 키만으로 **누구나 가입·로그인**할 수 있다. 공고 4.2절 1번이 「가입 확인 메일 없이 바로 로그인」을 요구하므로 더 쉬워진다 | **막을 수 없고, 막을 필요도 없다.** 가입한 사람은 `qz_profiles` 행이 없어 **역할이 없고**, 역할 없는 사용자는 개최·등록·승인·응시를 전혀 못 한다(6.1절). 공고 3.1.3항은 채점이 「채점용 계정 5개로만」 이루어진다고 적는다. 이 사실을 `README.md`에 한 줄 적는다 |
 | **Realtime / Storage** | 쓰지 않는데 열려 있으면 입구가 된다 | 쓰지 않는다. 새 프로젝트에서 Realtime 발행을 `qz_` 테이블에 켜지 않는다. 〔확인할 것〕 기본값이 꺼짐인지 확인 |
@@ -1318,34 +1400,74 @@ lib/server/guards.ts
      채점 대상: 그 응시의 question_order 에 든 문항만
      답을 고르지 않은 문항은 틀린 것으로 센다
 
-3. 한 트랜잭션에서 아래 두 문장을 수행한다
+3. **DB 함수 하나를 한 번 부른다** 〔2026-12-05 고침〕
 
-   3-a. UPDATE qz_attempts
-          SET submitted_at = now(),                       ← 서버 시각 (2.2-5)
-              score = CASE
-                WHEN floor(extract(epoch FROM (now() - started_at))) > 300
-                  THEN 0                                   ← 지각은 0점 (2.2-5)
-                ELSE :raw_score END
-        WHERE id = :id AND submitted_at IS NULL            ← 조건부 갱신이 핵심
-        RETURNING is_late, score, elapsed_seconds
-        · 갱신된 행이 0개면 → 이미 제출한 것. 롤백하고 「막힘」 (2.2-4)
-        · 지각 판정과 submitted_at 이 같은 문장 안의 같은 now() 를 쓴다
-          (따로 재면 그 사이에 300초 선을 넘어 둘이 어긋날 수 있다)
+     supabase.rpc('qz_submit_attempt', {
+       p_attempt_id:   :id,
+       p_question_ids: [...],      // 답한 문항 id
+       p_choices:      [...],      // 그 문항의 **섞기 전** 번호 1~4
+       p_raw_score:    :raw_score  // 2번에서 센 값
+     })
 
-   3-b. INSERT INTO qz_responses (attempt_id, question_id, choice) …
-          2번에서 복원한 섞기 전 번호를 넣는다
-          (attempt_id, question_id) 기본 키라 같은 문항에 두 번 넣을 수 없다
+   함수 안에서 아래 순서로 **한 트랜잭션**이 돈다 (db/schema.sql 3-나절):
 
-4. result 에 보이는 글 — 3-a 가 돌려준 is_late 로 고른다
+     ① SELECT … FROM public.qz_attempts WHERE id = p_attempt_id FOR UPDATE
+          ← 응시 행을 잠근다. 같은 응시의 다른 제출은 이 줄에서 기다린다
+     ② submitted_at IS NOT NULL 이면  → QZ001 (이미 제출)
+     ③ 배열 모양 검사: 문항 수 = 답 수, 같은 문항 중복 없음,
+        0 ≤ p_raw_score ≤ question_order 길이   → 어기면 QZ003
+     ④ 문항마다: 이 응시 대회의 문항인가, question_order 에 들었나,
+        답이 1~4 인가                            → 어기면 QZ004
+     ⑤ INSERT INTO public.qz_responses …        ← 이 자리에서 submitted_at 은
+                                                   **아직 NULL** → T9 통과
+     ⑥ UPDATE public.qz_attempts
+          SET submitted_at = now(),
+              score = CASE WHEN floor(extract(epoch FROM (now() - started_at))) > 300
+                             THEN 0            ← 지각은 0점 (2.2-5)
+                           ELSE p_raw_score END
+        WHERE id = p_attempt_id AND submitted_at IS NULL
+        RETURNING submitted_at, score, is_late, elapsed_seconds
+          · 갱신된 행이 0개면 → **예외를 던져 ⑤까지 되돌린다**(QZ001).
+            답안만 저장된 상태를 만들지 않는다
+          · 지각 판정과 submitted_at 이 같은 문장 안의 같은 now() 를 쓴다
+
+4. result 에 보이는 글 — ⑥이 돌려준 is_late 로 고른다
      정상 →「제출: 5문항 중 4개 맞음」      첫 낱말 「제출」  (2.6.6)
      지각 →「지각: 제한 시간이 지나 0점」    첫 낱말 「지각」
      막힘 →「막힘: 이미 냈음」              첫 낱말 「막힘」
 ```
 
-- 3-a의 **조건부 갱신**(`WHERE submitted_at IS NULL`)이 두 번 제출을 막는 자리다. 조회 후
-  갱신하는 방식은 두 요청이 동시에 오면 둘 다 통과할 수 있다. 조건부 갱신은 DB가 한 건만
-  성공시킨다. 트리거 T6이 한 겹 더 막는다. 〔확인할 것〕 동시 제출 2건을 보내 1건만
-  접수되는지 확인한다. (PRD 10절 14번)
+**왜 함수인가** 〔2026-12-05 고침〕. 5.5절이 DB 접근을 `@supabase/supabase-js`로 정했고 그
+통로는 PostgREST다. **PostgREST는 여러 문장을 한 트랜잭션으로 묶지 못한다** — 요청 1건이
+문장 1개이고 트랜잭션 1개다. 그래서 「답안 INSERT」와 「제출 UPDATE」를 두 요청으로 쪼개면
+**한쪽만 남는 상태**가 생긴다(어느 쪽을 먼저 보내도 생긴다). 함수 하나로 부르면 호출이
+문장 하나이므로 그 안의 ①~⑥이 **모두 한 트랜잭션**이고, 중간에 예외가 나면 **전체가
+되돌아간다.** 이전 판은 「한 트랜잭션에서 두 문장」으로 적었는데 **그것은 이 기술로
+구현할 수 없었다.**
+
+**오류를 서버가 가리는 법** — 조건은 「중복 키 오류까지 「이미 제출」로 바꾸지 않는다」다.
+
+| DB가 올린 것 | 서버가 보이는 글 |
+|---|---|
+| `QZ001` (②, 또는 ⑥의 0행) | **막힘: 이미 냈음** ← 이것만 「막힘」으로 바꾼다 |
+| `QZ002` 응시를 읽을 수 없음 | 서버 오류. 「막힘」으로 **바꾸지 않는다** |
+| `QZ003` 배열 모양이 어긋남 | 서버 오류 (서버가 잘못 보낸 것이다) |
+| `QZ004` 이 응시의 문항이 아니거나 답이 1~4 가 아니다 | 서버 오류 |
+| `23505` 중복 키 **이고** 제약이 `qz_responses_pkey` | 서버 오류. ③이 먼저 걸러야 했던 것이므로 「막힘」이 아니다 |
+| `P0001` (`T6:`·`T7:`·`T9:` 로 시작) | 서버 오류 |
+| 그 밖 (연결 오류 등) | 서버 오류 |
+
+- 서버는 **SQLSTATE로만** 가른다. 메시지 글자로 가르지 않는다. 〔확인 전〕 사용자 정의
+  SQLSTATE(`QZ001`~`QZ004`)가 PostgREST를 지나 `error.code`로 그대로 오는지 확인하지
+  않았다. 어긋나면 **「막힘」을 넓히지 말고** 코드 전달 방법을 고친다 → TEST-PLAN **E26**.
+- **동시 제출 2건은 ①의 잠금이 가른다.** 앞 트랜잭션이 응시 행을 쥐고 있어 뒤 트랜잭션은
+  ①에서 기다리고, 앞이 커밋된 뒤 ②에서 `QZ001`을 받는다. 잠금을 **함수가 끝날 때까지**
+  쥐고 있는 것이 핵심이다. ⑥의 조건부 갱신(`WHERE submitted_at IS NULL`)과 트리거 T6이
+  그 뒤의 겹이다. 〔확인할 것〕 동시 제출 2건을 보내 1건만 접수되는지 확인한다
+  → TEST-PLAN **E27** (PRD 10절 14번)
+- **재시도는 안전하다.** 실패한 호출은 아무것도 남기지 않으므로 그대로 다시 부르면 된다.
+  이미 성공한 뒤에 다시 부르면 ②가 `QZ001`을 준다. 답안이 일부만 남아 다음 호출이 중복
+  키에 막히는 일은 없다 → TEST-PLAN **E29**
 - **종료 시각이 지났어도 제한 시간 안이면 정상 제출이다.** 제출 검사에 `ends_at`을 쓰지
   않는다. `ends_at`은 **응시 시작**에만 쓴다. (2.2-5)
 - 점수는 서버만 계산하고, 생성 열인 `elapsed_seconds`·`is_late`는 아무도 쓸 수 없다.
@@ -1836,3 +1958,6 @@ PRD 13.3의 P-계열에 더해, 이 설계가 필요로 하는 것:
 | 4판 | 2026-12-05 | **제출자 결정 2건을 반영.** ① 근거의 출처 열 이름을 **`evidence_source`로 통일** — 4.1절 ER 다이어그램이 `evidence_src`로 줄여 적어 4.2절·PRD와 어긋났던 것을 고침. ② **트리거 함수를 `SECURITY INVOKER`로 결정**하고 4.5절에 까닭(`SECURITY DEFINER` + `FORCE ROW LEVEL SECURITY`면 T5의 `source_text` 조회가 0행이 되어 승인이 언제나 거부된다)과 **아직 확인하지 않았다는 사실**을 적음. 5.8.3절 가정 3에 그 의존 관계를 더함. 3.4절은 Supabase 프로젝트를 **실제로 만든 결과**로 갱신(이름 `fair-quiz-contest`, 리전 서울 `ap-northeast-2`, 참조값 `yigohfbgymwbystgukih`, 뭄바이 프로젝트는 없어졌다는 기록, 확인 못 한 항목 분리 — 커밋 `233c0e4`). **DB 설계·접근 제한·흐름은 그 밖에 바꾸지 않았다.** |
 | 5판 | 2026-12-05 | **2026-12-05 읽기 전용 DB 조회 결과를 반영(조회만 했고 SQL 변경·DDL·권한 변경은 하지 않았다).** ① 함수 `EXECUTE` 회수에 **`PUBLIC` 을 포함** — 조회에서 `public.rls_auto_enable()` 의 `proacl` 이 `NULL`(= PUBLIC 에게 EXECUTE)이어서 `anon`·`authenticated` 만 회수하면 권한이 남는다(5.2절 5)·6)단계). ② **`service_role` 에 표별 `GRANT SELECT, INSERT, UPDATE, DELETE` 를 명시** — 조회에서 `postgres` 가 만든 표의 기본 권한이 `service_role` 에도 `Dxtm` 뿐이었고, BYPASSRLS 는 테이블 권한을 대신하지 못한다(5.2절 3)단계, 주의 5, 5.2절 롤 표). ③ **`TRUNCATE`·`REFERENCES`·`TRIGGER`·`MAINTAIN` 은 RLS 정책의 적용 대상이 아니므로 `REVOKE` 1겹뿐**이라는 사실을 적음(5.1절, 5.2절 주의 4). ⑤ **T1~T8 함수에 `SET search_path = pg_catalog, public` 고정**과 본문 스키마 수식을 적음(4.5절, 5.6.4절) — 어드바이저의 `function_search_path_mutable` 경고 대비. **`SECURITY INVOKER` 결정은 바꾸지 않았다.** 더해 5.2절 끝에 **「조회로 확인한 것」 7가지와 「아직 확인하지 않은 것」 6가지**를 분리해 적고, 5.8.3절 가정 1·2 에 카탈로그 근거를 「보강」 줄로 붙였다(**가정 개수는 그대로 7가지**, 미확인 상태 유지). |
 | 6판 | 2026-12-05 | **`db/schema.sql` 첫 판을 쓰면서 찾은 2건을 반영(SQL은 어느 DB에도 실행하지 않았다).** ② **5.2절 6)단계를 6-가)·6-나) 로 쪼갰다** — `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA …` 은 **그 시점에 있는 함수**에만 걸리므로, 스키마를 만든 직후에 실행하면 **함수가 0개여서 아무 효과가 없다.** 스키마 자체의 권한 회수와 `ALTER DEFAULT PRIVILEGES` 는 함수 생성 **전**(6-가), 함수 EXECUTE 회수는 T1~T8 생성 **뒤**(6-나)로 두고, 주의 7에 까닭과 `db/schema.sql` 의 실제 실행 순서를 적었다. **회수 대상(`PUBLIC`·`anon`·`authenticated`)과 내용은 바꾸지 않았다.** ③ **4.5절 T2에 조건 ⓑ를 더했다** — T1은 BEFORE INSERT 만이고 ⓐ는 이미 시작한 대회만 지켜서, **아직 시작 전인 대회의 `starts_at` 을 과거로 옮기는** UPDATE 경로가 열려 있었다(`ends_at` 을 함께 옮기면 길이 CHECK도 통과한다). `NEW.starts_at IS DISTINCT FROM OLD.starts_at AND NEW.starts_at <= now()` 이면 거부하고, **`starts_at` 을 건드리지 않는 UPDATE는 막지 않는다**(막으면 시작 뒤의 정상 UPDATE가 모두 거부되는 T7류 함정이 된다). 공고 2.2절 3번을 INSERT에만 적용하다 UPDATE에서 놓친 것을 메우는 것이므로 **공고에 없는 제한을 더한 것이 아니다.** 동작은 **확인 전** → TEST-PLAN **E20**. `SECURITY INVOKER`·`search_path` 고정·`PUBLIC` 포함 회수·`service_role` 명시 GRANT·정책 0개는 **그대로 유지했다.** |
+| 7판 | 2026-12-05 | **`db/schema.sql` 적용 전 정적 검토에서 찾은 것 가운데 승인된 범위만 반영(조회·SQL을 실행하지 않았다).** ① **주의 8 신설** — `REVOKE` 는 GRANT 권한이 없는 객체에 대해 오류가 아니라 `WARNING: no privileges could be revoked` 를 내고 **문장을 성공으로 끝낸다.** 그러므로 5)·6-나) 단계의 출력에서 **경고까지 읽어야** 하고, 경고가 있으면 그 함수의 EXECUTE 는 남아 있다. 2026-12-05 조회에서 `public.rls_auto_enable()` 의 소유자는 `postgres` 였으므로 그 함수에는 회수가 걸릴 것으로 보지만, 경고가 실제로 나는지는 **확인 전**이다. ② **5.2절에 「적용 전 읽기 전용 사전 조회」 표(ㄱ~ㅁ) 신설** — `auth.users` 참조 권한, 생성 열 식의 불변성, 표를 만들 롤, `public` 함수의 소유자, 이벤트 트리거를 1부 **전에** 본다. 다섯 줄 모두 `SELECT` 뿐이고 **아직 하나도 실행하지 않았다** → TEST-PLAN **E21~E23**. ③ **주의 7 의 멈춤 목록에 E13 추가** — 7절의 `REVOKE EXECUTE … FROM PUBLIC` 이 `ensure_rls` 가 부르는 함수에도 걸리므로, 그 뒤로 DDL 이 되는지 보는 유일한 시험(E13)을 가장 이른 자리에서 돌린다. 깨지면 이 프로젝트의 **모든 DDL** 이 막힌다. `db/schema.sql` 의 1부 끝 머리말은 아직 넷만 적고 있고, 그 파일을 고치는 것은 **다음 작업으로 남겼다.** ④ **4.5절에 「트리거 때문에 지우기가 막힌다 — 그대로 둔다」 신설** 〔제출자 결정〕 — 대회 DELETE 는 `ON DELETE CASCADE` + T3, 응시 DELETE 는 CASCADE + T8 에 막히고, 응시가 있는 대회는 외래 키가 막는다. **스키마의 삭제 동작은 바꾸지 않고** 운영 규칙(시험 대회 제목에 `[시험]`, 필요하면 프로젝트를 새로 만들기, `DISABLE TRIGGER` 금지)으로 다룬다. **T1~T8 의 본문, `SECURITY INVOKER`, `search_path` 고정, 회수·부여 대상, 정책 0개, 생성 열, 제약조건은 하나도 바꾸지 않았다. D1~D4(T6 의 순서 열 고정, `qz_responses` INSERT 트리거, 답안-대회 일치 검사, `choices` NULL 문구)는 이번 판에 넣지 않았다.** |
+| 8판 | 2026-12-05 | **정적 검토의 D1·D4 반영. D2·D3(트리거 T9)은 넣지 않았다 — 아래 까닭(SQL은 어느 DB에도 실행하지 않았다).** ① **D1 — T6이 `question_order`·`choice_order` 변경을 거부한다**(4.5절 T6 행과 그 설명, `db/schema.sql` T6). 4.2절은 두 열을 「새로 고쳐도 같은 순서」로 적었는데 트리거에 그 겹이 없었다. `qz_attempts` 를 쓰는 길 셋 가운데 UPDATE 둘(이탈 기록은 `leave_count` 만, 제출은 `submitted_at`·`score` 만)이 이 두 열을 건드리지 않으므로 **정상 흐름을 막지 않는다.** 「바뀌면 거부」로 적어 T7·T2ⓑ 함정을 피했다. 동작은 **확인 전** → TEST-PLAN **E24**. ② **D4 — `choices` 원소에 NULL 을 금지하는 CHECK 추가**(4.2절 열 표·제약 표·설명, `db/schema.sql` `qz_questions`). 길이 검사만으로는 NULL 이 섞인 배열이 통과해 T5 조건④가 「서로 달라야 한다」로 **원인을 잘못 가리켰다.** 검사식은 첨자 비교(`choices[1] IS NOT NULL AND … AND choices[4] IS NOT NULL`)다 — `array_position` 이 CHECK 에 쓸 수 있는 불변 함수인지 **확인 전**이라 쓰지 않았다. → TEST-PLAN **E25**. ③ **D2·D3(제출 뒤 답안 INSERT 금지, 답안-대회 일치 검사)은 이번 판에 넣지 않았다** — 10.1절 3-a가 `submitted_at` 을 **먼저** 쓰고 3-b가 답안을 INSERT 하므로, 「제출 완료 후 INSERT 거부」 트리거는 **같은 트랜잭션 안에서 정상 제출을 전부 막는다.** 이를 넣으려면 10.1절의 3-a·3-b 순서를 바꾸고 T9 안에서 응시 행을 `FOR UPDATE` 로 잠가야 하므로, **제출 흐름 변경을 제출자에게 먼저 보고했다.** `db/schema.sql` 의 1부 끝 멈춤 목록에 **E13**과 **E1의 전제**를 적었다(7판 주의 7과 맞춤). **`SECURITY INVOKER`·`search_path` 고정·회수·부여 대상·정책 0개·생성 열·삭제 동작은 바꾸지 않았다.** |
+| 9판 | 2026-12-05 | **제출의 원자성과 동시성을 해결했다(SQL은 어느 DB에도 실행하지 않았다).** ① **8판까지의 10.1절 3번 「한 트랜잭션에서 두 문장」은 이 기술로 구현할 수 없었다** — 5.5절이 정한 `supabase-js`/PostgREST는 여러 문장을 한 트랜잭션으로 묶지 못한다(요청 1건 = 문장 1개 = 트랜잭션 1개). 그래서 **제출을 함수 하나로 바꿨다**: `public.qz_submit_attempt(uuid, uuid[], smallint[], smallint)`. 함수 안에서 ① 응시 행 `FOR UPDATE` 잠금 → ② 이미 제출이면 `QZ001` → ③ 배열 모양 검사(`QZ003`) → ④ 문항 검증: 대회 소속·`question_order` 포함·답 1~4(`QZ004`) → ⑤ 답안 INSERT(이때 `submitted_at`은 아직 NULL이라 T9가 통과시킨다) → ⑥ 제출 시각·점수 UPDATE(0행이면 **예외로 ⑤까지 되돌린다**)가 **한 트랜잭션**으로 돈다. 잠금을 함수가 끝날 때까지 쥐므로 **동시 제출 2건이 비로소 직렬화된다.** ② **오류를 SQLSTATE로 가른다** — `QZ001`만 「막힘: 이미 냈음」이고, `QZ002`·`QZ003`·`QZ004`·중복 키(`23505` + `qz_responses_pkey`)·트리거의 `P0001`은 **모두 서버 오류**다. 메시지 글자로 가르지 않는다. 사용자 정의 SQLSTATE가 PostgREST를 지나 그대로 오는지는 **확인 전** → E26. ③ **5.6.2절에 예외 칸을 신설** — `public`에 함수를 두는 것은 이 함수 **하나뿐인 예외**이고, 그 대가를 `SECURITY INVOKER`·`search_path` 고정·스키마 명시 표 참조와 **`EXECUTE`를 `PUBLIC`·`anon`·`authenticated`에서 이름을 들어 회수하고 `service_role`에만 부여**(7-1-나)하는 것으로 치른다. `/rest/v1/rpc/qz_submit_attempt` 주소는 존재하지만 권한 오류가 된다 → **E30**·**E31**. ④ **트리거 T9 신설**(D2·D3) — `qz_responses` BEFORE INSERT에서 제출 뒤 추가, 다른 대회 문항, `question_order` 밖 문항을 거부한다. T8(UPDATE/DELETE)과 **때가 달라** 겹치지 않고, 제출 함수의 잠금과도 **같은 트랜잭션의 재잠금**이라 교착하지 않는다. **10.1절 ⑤·⑥ 순서를 바꾸면 모든 정상 제출이 막힌다**는 경고를 4.5절에 적었다. ⑤ 주의 7의 멈춤 목록에 **E30** 추가. **`SECURITY INVOKER`·`search_path` 고정·정책 0개·회수 대상에 `PUBLIC` 포함·생성 열·삭제 동작·고정 열 23개는 바꾸지 않았다.** |

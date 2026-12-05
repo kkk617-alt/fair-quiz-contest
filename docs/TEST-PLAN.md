@@ -63,7 +63,7 @@
 | **B** | 규칙 준수 | 39 | 2장 전체 | 하나당 앱 점수 −0.35점 (공고는 20건을 시험한다고 적는다. 우리는 넉넉히 39건을 본다) |
 | **C** | 보안 허점 | 28 | 3.1.1항 허점 점검 | 10점 만점 |
 | **D** | `data-testid` 45개 | 19 (표지 45개를 화면 10곳에서 확인) | 2.6절 | 틀리면 **그 뒤 평가가 모두 실패**(3.2절 5번) |
-| **E** | RLS와 테이블 권한 | 22 | 2.7.1항, 3.3절 4번 | 허점 점검 + 보고서 |
+| **E** | RLS와 테이블 권한 | 33 (E21~E23은 **적용 전** 읽기 전용 조회, E26~E29는 제출 함수) | 2.7.1항, 3.3절 4번 | 허점 점검 + 보고서 |
 | **F** | `service_role` 키 보호 | 10 | 2.7.1항, 3.2절 3번 | 새면 총점 −5점 |
 | **G** | MCP 검증 (Playwright·Supabase) | 3 | 3.3절 4번 | 보고서 |
 | **H** | 규칙 판정 함수 단위 시험 | 12 | 2장의 숫자 | 앞 군의 실패를 미리 잡는다 |
@@ -88,6 +88,17 @@
   않는다**(저장소는 12/15에 공개된다).
 - S7은 **E·C군에 꼭 필요하다.** 「로그인했지만 역할이 없는 사람」을 시험할 수 없으면
   PRD FR-1.3을 확인할 수 없다.
+- **S3이 E1보다 먼저다** 〔2026-12-05 추가〕. `qz_contests.setter_id` → `qz_profiles.user_id`
+  → `auth.users.id` 로 외래 키가 이어져, Auth 계정과 `qz_profiles` 행이 하나도 없으면
+  **E1의 INSERT가 외래 키에 막힌다.** 순서는 ① 1부 적용 → ② S3(계정 5개 로그인 확인) →
+  ③ setter 1명의 `qz_profiles` 행 INSERT → ④ E1 이다. ③을 빠뜨리고 E1을 돌리면 **멀쩡한
+  설계를 「무너졌다」로 오진한다**(E1-대). 10절 실행 순서의 1번이 이것을 가리킨다.
+- **한 번 들어간 응시와 답안은 지울 수 없다** 〔제출자 결정 2026-12-05〕. 트리거 T3·T8과
+  `ON DELETE CASCADE` 가 겹쳐 대회·응시·답안을 지우는 길이 모두 막힌다(DESIGN 4.5절).
+  **스키마를 고치지 않기로 했다.** 그래서 시험으로 만드는 대회는 **제목 맨 앞에 `[시험]` 을
+  붙여 지우지 않고 구분한다.** 채점 전에 깨끗한 DB가 필요하면 표를 지우는 대신 **Supabase
+  프로젝트를 새로 만든다**(DESIGN 3.3절에서 쓴 방법과 같다). `DISABLE TRIGGER` 는 쓰지
+  않는다 — 보안 설정을 임의로 끈 기록이 남는다.
 
 ---
 
@@ -295,12 +306,15 @@
 DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 시험**이다. E1을 가장 먼저
 돌린다 — 설계 전체가 그 가정에 걸려 있다.
 
-**E14~E20은 DESIGN 5·6판(2026-12-05 읽기 전용 DB 조회 반영과 `db/schema.sql`
-자체 검토)에서 더해진 시험이다.** 그 두 판에서 바뀐 것이 각각 어느 시험으로
-확인되는지 짝지어 둔다. **E1~E13의 번호는 바꾸지
-않았다.**
+**E14~E31은 DESIGN 5·6·7·8·9판(2026-12-05 읽기 전용 DB 조회 반영, `db/schema.sql` 자체 검토,
+적용 전 정적 검토, D1·D4 보강, 제출 원자성)에서 더해진 시험이다.** 그 다섯 판에서 바뀐 것이 각각 어느 시험으로
+확인되는지 짝지어 둔다. **E1~E13의 번호는 바꾸지 않았다.**
 
-| DESIGN 5·6판에서 바뀐 것 | 적힌 곳 | 확인하는 시험 |
+**E21·E22·E23은 1부를 돌리기 전에 하는 읽기 전용 사전 조회다.** 그래서 E군 안에서
+**E1보다 먼저** 돌린다(10절 실행 순서 0번). 번호를 바꾸지 않기로 했으므로 표의 자리는
+맨 뒤에 둔다.
+
+| DESIGN 5~7판에서 바뀐 것 | 적힌 곳 | 확인하는 시험 |
 |---|---|---|
 | 함수 `EXECUTE` 회수에 **`PUBLIC` 포함** | 5.2절 5)·6)단계, 5.6.2절 | **E15**(회수 결과) · **E15-참** · **E18**(회귀) |
 | `service_role` 에 표별 **명시 `GRANT`** | 5.2절 3)단계, 주의 5 | **E14** |
@@ -309,6 +323,16 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 | 〔미확인〕 `PUBLIC` 회수가 PostgREST 내부 롤에 미치는 영향 | 5.2절 「아직 확인하지 않은 것」 | **E18**·**E19** |
 | T2에 ⓑ 조건 추가 — 시작 전 대회의 `starts_at`을 과거로 못 옮긴다 | 4.5절 T2 ⓑ와 그 아래 설명 | **E20** |
 | `qz_internal` 함수 `EXECUTE` 회수를 **함수 생성 뒤**로 떼어 냄(6-가/6-나) | 5.2절 6)단계, 주의 7 | **E10**·**E15** |
+| **`REVOKE` 는 소유자가 아니면 경고만 내고 지나간다** — 출력의 경고까지 읽어야 한다 | 5.2절 **주의 8** | **E15**(경고 유무) · **E23**(소유자) |
+| **적용 전 읽기 전용 사전 조회 ㄱ~ㅁ** — 참조 권한, 생성 열 불변성, 만드는 롤, 함수 소유자, 이벤트 트리거 | 5.2절 「적용 전 읽기 전용 사전 조회」 | **E21**·**E22**·**E23** |
+| **1부 끝 멈춤 목록에 E13 추가** — 회수 뒤 DDL 이 되는지 보는 유일한 시험 | 5.2절 주의 7 | **E13**(`relacl` 검사 포함) |
+| **트리거 때문에 지우기가 막힌다 — 스키마를 고치지 않고 운영 규칙으로 다룬다** | 4.5절 「지우기가 막힌다」 | 시험 없음(스키마 변경이 없다). **1절 주의**와 **11절**에 운영 규칙으로 적었다 |
+| **D1 — T6이 `question_order`·`choice_order` 변경을 거부한다** | 4.5절 T6과 「T6이 섞은 순서도 묶는다」 | **E24**(거부) · **E19**(제출이 그대로 되는지) |
+| **D4 — `choices` 원소에 NULL 금지 CHECK** | 4.2절 제약 표와 그 설명 | **E25** |
+| **D2·D3 — 트리거 T9 신설**(제출 뒤 답안 INSERT 금지, 대회 소속, `question_order` 포함) | 4.5절 T9와 「T9를 왜 더했나」 | **E28**(제출 뒤 거부) · **E29**(롤백) · **E26**(정상 제출 회귀) |
+| **제출을 함수 하나로 바꿨다** — PostgREST는 여러 문장을 한 트랜잭션으로 묶지 못한다 | **10.1절 3·4번**, `db/schema.sql` **3-나절** | **E26**(정상) · **E27**(동시) · **E29**(롤백·재시도) |
+| **`public`에 함수를 두는 하나뿐인 예외** — `EXECUTE`는 `service_role`에만 | **5.6.2절** 예외 칸, 5.2절 **7-1-나** | **E30**(권한 상태) · **E31**(`$PUB`·토큰 호출 거부) · **E8** |
+| **오류를 SQLSTATE로만 가른다** — `QZ001`만 「막힘」 | 10.1절 4번의 표 | **E26**(코드 전달) · **E27**(`QZ001`) · **E29**(`QZ003`·`QZ004`) |
 
 **E18·E19는 회귀 시험이다.** 막는 것을 확인하는 시험이 아니라, **막은 뒤에도 정상 흐름이
 그대로 되는지** 확인하는 시험이다. 공고 3.1.1항은 「관련된 기본 기능이 동작할 때만 막은
@@ -317,7 +341,7 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 
 | # | 시험 | 실행 방법 | 예상 결과 | 증거 | 상태 |
 |---|---|---|---|---|---|
-| E1 | **`service_role`(secret 키) 접속이 RLS를 우회한다** | RLS를 켜고 정책을 0개로 둔 상태에서, secret 키로 `qz_contests`를 1건 INSERT하고 SELECT한다 | 읽고 쓰기가 **된다** | SQL/MCP 명령과 출력 원문 | ☐ 미실행 |
+| E1 | **`service_role`(secret 키) 접속이 RLS를 우회한다** | **〔전제 — 먼저 갖춰야 한다〕** ① S3의 채점용 계정 가운데 setter 1개가 Auth에 있고, ② 그 사용자의 `qz_profiles` 행이 들어가 있어야 한다 — 외래 키가 `qz_contests.setter_id` → `qz_profiles.user_id` → `auth.users.id` 로 이어지므로 **1부를 적용한 직후의 빈 표에서는 INSERT가 외래 키에 막힌다**(1절 주의). 그 뒤 RLS를 켜고 정책을 0개로 둔 상태에서 secret 키로 `qz_contests`를 1건 INSERT하고 SELECT한다. INSERT 값은 **T1을 만족시켜야 한다** — `starts_at = now() + interval '1 hour'`, `ends_at = starts_at + interval '1 hour'` | 읽고 쓰기가 **된다**. **실패하면 먼저 오류 문구를 읽는다** — `violates foreign key constraint` 나 `T1:` 로 시작하는 트리거 거부는 **전제를 안 갖춘 것이고 RLS 우회 실패가 아니다.** 그 둘을 바로잡은 뒤에도 권한·RLS 오류가 나면 그때 E1-대로 간다 | SQL/MCP 명령과 출력 원문 | ☐ 미실행 |
 | E1-대 | E1이 실패하면 | 설계의 토대가 무너진다. **일시정지 프로젝트를 깨우거나 임의로 정책을 쓰지 않고 제출자에게 알린다.** PRD 5절 결정을 다시 물어야 한다 | — | 실패한 명령과 출력 원문 | ☐ 미실행 |
 | E2 | 모든 `qz_` 테이블에 RLS가 켜져 있다 | Supabase MCP로 테이블 목록과 `rowsecurity`를 조회 | 5개 모두 켜짐 | **MCP 대화 화면**(G2의 증거와 같은 것) | ☐ 미실행 |
 | E3 | 정책이 0개다 | Supabase MCP로 `pg_policies`를 조회 | `qz_` 테이블에 대한 정책이 **0건** | MCP 대화 화면 | ☐ 미실행 |
@@ -330,15 +354,26 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 | E10 | `qz_internal` 스키마가 `anon`·`authenticated`에 닫혀 있다 | MCP로 스키마 권한을 조회. `$PUB`으로 그 스키마의 함수 호출 시도 | 권한 없음 | MCP 출력 + 호출 응답 | ☐ 미실행 |
 | E11 | `FORCE ROW LEVEL SECURITY`를 켠 뒤에도 서버가 동작한다 | FORCE를 **맨 마지막에** 적용하고 E1을 다시 돌린다 | 서버가 여전히 읽고 쓴다. 막히면 **적용하지 않고 그 사실을 DESIGN에 적는다** | 적용 전·후 명령과 출력 | ☐ 미실행 |
 | E12 | `qz_` 테이블에 Realtime 발행이 꺼져 있다 | MCP로 발행 설정을 조회 | `qz_` 테이블이 발행 목록에 **없다** | MCP 출력 | ☐ 미실행 |
-| E13 | 표를 새로 만들면 권한이 닫힌 채로 생기는지 | 시험용 표 하나를 만들고 `$PUB`으로 읽어 본다. 끝나면 지운다 | 읽히지 않는다. 읽히면 **표마다 `REVOKE`를 손으로 적어야 한다는 뜻**(DESIGN 5.2절 주의 1) | 명령과 응답 원문 | ☐ 미실행 |
+| E13 | 표를 새로 만들면 권한이 닫힌 채로 생기는지 **+ 회수 뒤에도 DDL이 되는지** | 시험용 표 하나를 만들고 ① `$PUB`으로 읽어 보고, ② 그 표의 권한과 RLS를 조회한다 — `SELECT relname, relacl, relrowsecurity FROM pg_class WHERE relname = '<시험용 표>';` 끝나면 지운다(그 표에는 트리거가 없어 지울 수 있다) | ⑴ **`CREATE TABLE` 자체가 성공해야 한다.** 7절에서 `public` 함수의 PUBLIC EXECUTE를 회수한 뒤이므로, 이것이 `ensure_rls` 이벤트 트리거가 아직 도는지 보는 **유일한 시험**이다(DESIGN 5.2절 주의 7). 실패하면 **이 프로젝트의 모든 DDL이 막힌 것**이니 임의로 되돌리지 않고 제출자에게 알린다. ⑵ `$PUB`으로 읽히지 않는다. ⑶ **`relacl`에 `anon`·`authenticated`·`PUBLIC`(`=` 로 시작하는 항목)이 없어야** 기본 권한 회수(6-3)가 걸린 것이다 — 읽히지 않는다는 것만으로는 `relrowsecurity` 가 켜져서인지 권한이 없어서인지 **가릴 수 없다.** 남아 있으면 **표마다 `REVOKE`를 손으로 적어야 한다는 뜻**(DESIGN 5.2절 주의 1) | 명령과 응답 원문 + `relacl`·`relrowsecurity` 조회 출력 | ☐ 미실행 |
 | E14 | **`service_role`에 표별 SELECT·INSERT·UPDATE·DELETE가 들어가 있다** | `SELECT has_table_privilege('service_role','public.'||t,p) FROM unnest(array['qz_profiles','qz_contests','qz_questions','qz_attempts','qz_responses']) t, unnest(array['SELECT','INSERT','UPDATE','DELETE']) p` | **20칸 모두 `true`.** 하나라도 `false`면 그 표에서 앱이 멈춘다. `BYPASSRLS`는 RLS만 우회하고 테이블 권한을 대신하지 못한다 (DESIGN 5.2절 3)단계·주의 5, 5.8.3절 가정 1-보강) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
-| E15 | **함수 EXECUTE에 `PUBLIC` 항목이 남아 있지 않다** | `SELECT n.nspname, p.proname, p.proacl FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','qz_internal')` | `public`·`qz_internal` 의 어느 함수에도 `proacl` 이 **`NULL`이 아니고**(= 기본값 아님), `=X/` 로 시작하는 `PUBLIC` 항목도 **없다.** `anon`·`authenticated` 항목도 없다 (DESIGN 5.2절 5)·6)단계, 5.6.2절). **`NULL` 이 남아 있으면 회수가 걸리지 않은 것이다** | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
+| E15 | **함수 EXECUTE에 `PUBLIC` 항목이 남아 있지 않다** | 두 가지를 **함께** 본다. ① **회수를 실행한 그 출력** — `REVOKE EXECUTE … FROM PUBLIC, anon, authenticated` 를 돌릴 때 `WARNING: no privileges could be revoked for "…"` 가 나오는지 **경고까지 읽어 원문으로 남긴다**(DESIGN 5.2절 주의 8). ② `SELECT n.nspname, p.proname, p.proowner::regrole, p.proacl FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','qz_internal') ORDER BY 1, 2` | ⑴ **①의 경고가 0건이어야 한다.** 경고가 있으면 `REVOKE` 는 성공으로 끝났어도 **그 함수의 EXECUTE는 회수되지 않았고**, 소유자가 `postgres` 가 아니라는 뜻이다(E23 ㄹ 조회와 맞춰 본다). 경고를 보고도 「막았다」로 적으면 사실과 다른 보고가 된다(공고 3.2절 8번). ⑵ `public`·`qz_internal` 의 어느 함수에도 `proacl` 이 **`NULL`이 아니고**(= 기본값 아님), `=X/` 로 시작하는 `PUBLIC` 항목도 **없다.** `anon`·`authenticated` 항목도 없다 (DESIGN 5.2절 5)·6)단계, 5.6.2절). **`NULL` 이 남아 있으면 회수가 걸리지 않은 것이다** | 회수 명령의 출력 원문(**경고 포함**) + 조회 출력 원문 | ☐ 미실행 |
 | E15-참 | 〔참고〕 Supabase 자신의 `public.rls_auto_enable()` | 2026-12-05 조회에서 그 함수의 `proacl` 이 `NULL`(= PUBLIC에게 EXECUTE)이었다. 5)단계의 `REVOKE … FROM PUBLIC` 이 이 함수에도 걸린다 | 회수 뒤 `proacl` 이 `NULL`이 아니게 된다. **다만 이 함수는 Supabase가 만든 것이므로 임의로 지우거나 고치지 않는다.** E17과 함께 본다 | 조회 출력 원문 | ☐ 미실행 |
 | E16 | **T1~T8 함수의 `search_path`가 고정되고 `SECURITY INVOKER`가 그대로다** | `SELECT proname, proconfig, prosecdef FROM pg_proc WHERE pronamespace='qz_internal'::regnamespace ORDER BY proname` | 8개 모두 `proconfig` 에 `search_path=pg_catalog, public` 이 **있고**, `prosecdef` 가 **`false`**(= `SECURITY INVOKER`)다. `true`가 하나라도 있으면 설계와 어긋나므로 **임의로 바꾸지 않고 제출자에게 알린다** (DESIGN 4.5절, 5.6.4절) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
 | E17 | **보안 어드바이저에 우리 함수로 인한 경고가 없다** | Supabase MCP `get_advisors`(security, performance 각각) | `qz_internal.t1_…`~`t8_…` 에 대한 `function_search_path_mutable` 경고가 **0건**. 다른 경고가 남으면 **그 원문을 그대로 적고 무엇인지 설명한다.** 2026-12-05 조회에서는 `public.rls_auto_enable()` 에 대한 경고 2건(lint 0028·0029)이 이미 있었다 — 그것이 어떻게 바뀌었는지도 함께 적는다 (DESIGN 4.5절) | MCP 대화 화면(어드바이저 출력 원문) | ☐ 미실행 |
 | E18 | **회귀 ①** `PUBLIC`의 함수 EXECUTE를 회수한 **직후** Auth 로그인이 된다 | 5)단계를 적용한 바로 다음에 `POST /auth/v1/token?grant_type=password` 를 `$PUB`으로 보낸다(채점용 계정 1개) | 액세스 토큰이 돌아온다. `PUBLIC` 회수는 **모든 롤에 걸린 기본 권한을 걷어내는 것**이라 PostgREST·Auth 내부 롤에 영향이 없다고 단정할 수 없다 → DESIGN 5.2절 「아직 확인하지 않은 것」 마지막 항목이 이 시험이다. **막히면 임의로 되돌리지 않고 제출자에게 알린다** | 명령과 응답 원문(토큰 값은 가린다) | ☐ 미실행 |
 | E19 | **회귀 ②** 회수 뒤 응시 흐름이 그대로 된다 | 앱이 생긴 뒤(M6) **A1~A4를 다시 한 바퀴** 밟는다 — 로그인 → 개최 → 문항 승인 → 응시 → 제출 → 내 답안 | 네 시험이 모두 전과 같이 된다. `ensure_rls` 이벤트 트리거도 깨지지 않아 새 표의 `rowsecurity` 가 켜진 채로 생긴다(E13과 함께 본다) | A1~A4의 캡처를 **회수 뒤 날짜로** 다시 찍는다(`build-sha` 포함) | ☐ 미실행 |
 | E20 | **T2ⓑ — 시작 전 대회의 `starts_at`을 과거로 옮길 수 없다** | 아직 시작 전인 대회를 하나 만든 뒤, secret 키로 `UPDATE public.qz_contests SET starts_at = now() - interval '1 hour', ends_at = now() - interval '30 minutes' WHERE id = …` 를 보낸다. 이어서 **`starts_at`을 건드리지 않는** `UPDATE … SET title = '제목만 바꿈' WHERE id = …` 도 보낸다 | 앞의 UPDATE는 **T2가 거부**(`T2: 대회 시작 시각을 지금 이전으로…`). 뒤의 UPDATE는 **성공해야 한다** — `starts_at`을 건드리지 않는 정상 UPDATE를 막으면 안 된다(DESIGN 4.5절 T2 ⓑ) | 두 SQL의 명령과 출력 원문(앞은 오류, 뒤는 성공) | ☐ 미실행 |
+| E21 | **〔적용 전〕 `auth.users` 참조 권한이 있다** | 1부를 돌리기 **전에** `SELECT has_table_privilege('postgres','auth.users','REFERENCES');` | **`true`.** 거짓이면 `qz_profiles.user_id` 의 외래 키를 만들 수 없어 1절 첫 `CREATE TABLE` 이 거부되고, 한 트랜잭션이면 1부 전체가 되돌아간다. **임의로 FK를 빼지 않고 제출자에게 알린다**(DESIGN 4.2절, 5.2절 사전 조회 ㄱ) | 조회 명령과 출력 원문 | ☐ 미실행 |
+| E22 | **〔적용 전〕 생성 열 식이 불변 함수이고, 표를 만드는 롤이 `postgres` 다** | 두 줄. ① `SELECT oid::regprocedure, provolatile FROM pg_proc WHERE proname IN ('extract','date_part','floor') AND pronamespace = 'pg_catalog'::regnamespace ORDER BY 1;` ② `SELECT current_user, session_user;` | ① 생성 열이 쓰는 식의 `provolatile` 이 **`i`(immutable)** 다. 아니면 `qz_attempts` 의 `elapsed_seconds`·`is_late` 가 `CREATE TABLE` 에서 거부되므로 **DESIGN 4.4절이 적어 둔 대안**(보통 열 + 트리거로 UPDATE 차단)으로 간다. ② `current_user` 가 **`postgres`** 다. 아니면 표의 기본 권한 전제가 갈린다(DESIGN 5.2절 「아직 확인하지 않은 것」 3번째) | 두 조회의 명령과 출력 원문 | ☐ 미실행 |
+| E23 | **〔적용 전〕 `public` 함수의 소유자와 이벤트 트리거를 적어 둔다** | 두 줄. ① `SELECT proname, proowner::regrole, proacl FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY proname;` ② `SELECT evtname, evtevent, evtowner::regrole, evtenabled FROM pg_event_trigger ORDER BY evtname;` | ① 소유자가 `postgres` 가 아닌 함수가 있으면 7절의 `REVOKE` 가 **그 함수에는 걸리지 않고**, 그 사실은 **E15의 경고**로 드러난다. 2026-12-05 조회에서 `public.rls_auto_enable()` 의 소유자는 `postgres` 였다. ② 2026-12-05 조회(`ensure_rls`, `ddl_command_end`, 소유자 `postgres`)와 달라졌으면 **그 차이를 적는다.** `ensure_rls` 가 꺼져 있으면 5절의 `ENABLE ROW LEVEL SECURITY` 가 유일한 방어가 된다 | 두 조회의 명령과 출력 원문 | ☐ 미실행 |
+| E24 | **D1 — 섞은 순서를 바꿀 수 없다. 다만 정상 UPDATE는 막지 않는다** | 응시 1건을 만든 뒤 secret 키로 셋을 차례로 보낸다. ① `UPDATE public.qz_attempts SET question_order = <순서를 뒤집은 배열> WHERE id = …` ② `UPDATE … SET choice_order = <다른 jsonb> WHERE id = …` ③ `UPDATE … SET leave_count = leave_count + 1 WHERE id = …` | ①②는 **T6이 거부**(`T6: question_order 는 바꿀 수 없다` / `T6: choice_order 는 바꿀 수 없다`). ③은 **성공해야 한다** — 두 열을 건드리지 않는 정상 UPDATE를 막으면 안 된다(DESIGN 4.5절 「T6이 섞은 순서도 묶는다」). 제출 UPDATE도 막히지 않는지는 **E19**가 본다 | 세 SQL의 명령과 출력 원문(앞 둘은 오류, 셋째는 성공) | ☐ 미실행 |
+| E25 | **D4 — `choices` 원소에 NULL을 넣을 수 없다** | secret 키로 둘을 보낸다. ① `INSERT INTO public.qz_questions (contest_id, body, choices, correct_choice) VALUES (…, '본문', ARRAY['가','나','다',NULL]::text[], 1)` ② 같은 INSERT를 `ARRAY['가','나','다','라']` 로 | ①은 **CHECK가 거부**(`qz_questions_choices_notnull_check`). ②는 **성공해야 한다.** ①이 통과하면 T5 조건④가 「선택지 4개가 서로 달라야 한다」로 **원인을 잘못 가리키는** 상태가 된다(DESIGN 4.2절) | 두 SQL의 명령과 출력 원문(제약 이름이 보이게) | ☐ 미실행 |
+| E26 | **정상 제출이 RPC 한 번으로 된다 (회귀)** | 응시 1건을 만든 뒤 secret 키로 `qz_submit_attempt(p_attempt_id, p_question_ids, p_choices, p_raw_score)` 를 **제한 시간 안에** 한 번 부른다. 이어서 `qz_responses` 와 `qz_attempts` 를 조회한다 | ⑴ 호출이 성공하고 `submitted_at`·`score`·`is_late`·`elapsed_seconds` 한 줄이 돌아온다. ⑵ `qz_responses` 에 보낸 답안이 **전부** 들어 있고, `qz_attempts.submitted_at` 이 채워져 있다. ⑶ **T9·T6·T7이 막지 않았다** — 함수의 ⑤(INSERT)가 ⑥(UPDATE)보다 먼저라 T9가 보는 `submitted_at` 이 NULL이기 때문이다(DESIGN 4.5절 T9). ⑷ 〔확인 전 항목〕 일부러 틀린 인수로 한 번 더 불러 **`error.code` 가 `QZ003`·`QZ004` 로 그대로 오는지** 본다 — 안 오면 DESIGN 10.1절 4번의 가르기를 고쳐야 한다 | 호출 명령·반환값·두 조회 출력 원문 + 오류 호출의 `error.code` | ☐ 미실행 |
+| E27 | **동시 제출 2건 중 1건만 접수된다** | 같은 `attempt_id` 로 `qz_submit_attempt` 를 **거의 동시에 2번** 부른다(서로 다른 접속에서). 끝난 뒤 `qz_responses` 와 `qz_attempts` 를 조회한다 | ⑴ 한 호출만 성공하고, 다른 하나는 **`QZ001`**(이미 제출)이다. ⑵ `qz_responses` 에 답안이 **한 벌만** 있다. ⑶ `submitted_at` 이 한 번만 찍혔다. 함수 ①의 `FOR UPDATE` 가 뒤 호출을 기다리게 하고, 앞이 커밋된 뒤 ②가 거부하는 것이 이 시험의 요점이다(DESIGN 10.1절). **둘 다 성공하거나 답안이 섞여 있으면 잠금이 듣지 않은 것이니 임의로 고치지 않고 제출자에게 알린다** | 두 호출의 명령과 응답 원문(시각 포함) + 두 조회 출력 | ☐ 미실행 |
+| E28 | **제출한 뒤에는 답안을 더 넣을 수 없다 (T9)** | E26으로 제출을 끝낸 응시에, secret 키로 **직접** `INSERT INTO public.qz_responses (attempt_id, question_id, choice) VALUES (<그 응시>, <그 응시의 아직 답 안 한 문항>, 1)` 를 보낸다 | **T9가 거부**(`T9: 이미 제출한 응시에는 답안을 넣을 수 없다`). 이것이 막히지 않으면 「내 답안」에 **채점되지 않은 답**이 끼어든다(DESIGN 4.5절 T9 ②) | SQL 명령과 오류 원문 | ☐ 미실행 |
+| E29 | **부분 실패가 전부 되돌아가고, 재시도가 된다** | 아직 제출하지 않은 응시 1건에 세 번 부른다. ① 멀쩡한 답안에 **다른 대회의 문항 id 하나**를 섞어 부른다 → 끝난 뒤 `qz_responses`·`qz_attempts` 조회. ② **같은 문항을 두 번** 넣어 부른다 → 같은 조회. ③ 멀쩡한 인수로 다시 부른다 | ⑴ ①은 **`QZ004`**, ②는 **`QZ003`** 이다. ⑵ 두 실패 뒤 `qz_responses` 에 그 응시의 답안이 **0건**이고 `qz_attempts.submitted_at` 이 **NULL** 이다 — 함수 안의 모든 일이 한 트랜잭션이라 되돌아간다. **답안만 저장된 상태가 있으면 실패다.** ⑶ ③이 성공한다 — 앞선 실패가 남긴 것이 없어 중복 키에 막히지 않는다(DESIGN 10.1절 「재시도는 안전하다」) | 세 호출의 명령·응답 원문 + 실패 뒤 두 조회 출력(0건·NULL이 보이게) | ☐ 미실행 |
+| E30 | **제출 RPC 함수의 `EXECUTE` 가 `service_role` 에만 있다** 〔1부 멈춤에 포함〕 | 7절을 적용한 **직후** `SELECT p.oid::regprocedure, p.proacl, p.prosecdef, p.proconfig, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_ok, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_ok, has_function_privilege('service_role', p.oid, 'EXECUTE') AS svc_ok FROM pg_proc p WHERE p.oid = 'public.qz_submit_attempt(uuid,uuid[],smallint[],smallint)'::regprocedure;` | `anon_ok`=**false**, `auth_ok`=**false**, `svc_ok`=**true**. `prosecdef`=**false**(`SECURITY INVOKER`), `proconfig` 에 `search_path=pg_catalog, public`. `proacl` 에 `=X/` 로 시작하는 `PUBLIC` 항목이 **없다.** **`svc_ok` 가 false면 제출이 전부 실패한다** — E14와 같은 종류의 고장이므로 1부 멈춤에서 본다(DESIGN 5.2절 주의 7, 7-1-나) | 조회 출력 원문 | ☐ 미실행 |
+| E31 | **브라우저 키·로그인 토큰으로 제출 RPC를 부를 수 없다** | ① `POST /rest/v1/rpc/qz_submit_attempt` 를 `apikey: $PUB` 으로. ② 같은 호출에 응시자1의 액세스 토큰을 `Authorization: Bearer` 로 붙여서 | 둘 다 **권한 오류**다. 이 함수는 트리거가 아니라 보통 함수이므로 `EXECUTE` 검사가 **실제로 걸린다.** 주소 자체는 존재하므로(PostgREST가 `public` 함수를 노출한다) **404가 아니라 권한 오류가 와야 맞다** — 404가 오면 함수 이름·서명을 다시 본다(DESIGN 5.6.2절 예외 칸). 성공하거나 데이터가 바뀌면 **공고 2.7.1항을 어긴 것이므로 그 자리에서 멈추고 제출자에게 알린다** | 두 호출의 명령과 응답 원문(상태 코드 포함) | ☐ 미실행 |
 
 ---
 
@@ -412,14 +447,15 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 
 | 순서 | 돌릴 것 | PLAN 단계 | 왜 이때인가 |
 |---|---|---|---|
-| 1 | **E1** | M2 시작 직후 | 실패하면 설계를 바꿔야 한다. 코드를 쓰기 전에 안다 |
-| 2-가 | E2~E10, E12~E17, **E20**, G2, G3 | M2 | 접근 설정을 적용하는 그 자리에서 증거를 만든다. **E14(`service_role` 권한)를 빠뜨리면 그 뒤 모든 기능이 멈춘다** |
-| 2-나 | **E18** | M2, 5)단계 바로 뒤 | `PUBLIC`의 함수 EXECUTE를 회수한 **직후** Auth 로그인이 되는지 본다. 막히면 그 자리에서 알아야 한다 |
+| 0 | **E21·E22·E23** | M2, **1부를 돌리기 전** | 읽기 전용으로 전제를 먼저 본다. 틀린 전제로 1부를 돌리면 실패의 원인을 「설계가 틀렸다」로 오진한다(DESIGN 5.2절 「적용 전 읽기 전용 사전 조회」) |
+| 1 | **E1** | M2 시작 직후 | 실패하면 설계를 바꿔야 한다. 코드를 쓰기 전에 안다. **S3과 setter 1명의 `qz_profiles` 행이 E1보다 먼저다**(1절 주의) |
+| 2-가 | E2~E10, E12, E14~E17, **E20**, **E24**, **E25**, G2, G3 | M2 | 접근 설정을 적용하는 그 자리에서 증거를 만든다. **E14(`service_role` 권한)를 빠뜨리면 그 뒤 모든 기능이 멈춘다** |
+| 2-나 | **E18 · E13 · E30 · E31** | M2, **1부 끝 멈춤 자리** (`db/schema.sql` 1부를 다 돌린 직후, 8절 FORCE RLS 전) | `PUBLIC`의 함수 EXECUTE를 회수한 **직후** Auth 로그인이 되는지(E18)와 **DDL이 아직 되는지**(E13) 본다. E13이 깨지면 이 프로젝트의 **모든 DDL이 막힌 것**이다(DESIGN 5.2절 주의 7). **E30**은 제출 RPC의 `EXECUTE`가 `service_role`에만 있는지 본다 — 부여를 빠뜨리면 제출이 전부 실패하므로 E14와 같은 자리에서 본다. **E31**은 `$PUB`·로그인 토큰으로 그 함수를 부를 수 없는지 본다. 막히면 그 자리에서 알아야 한다 |
 | 2-다 | **E11** | M2 맨 마지막 (7)단계를 적용한 뒤) | `FORCE ROW LEVEL SECURITY`는 **맨 마지막에** 적용한다(DESIGN 5.2절 7)단계·주의 2). 그래서 E11이 E군 안에서 **가장 나중**이다 |
 | 3 | H1~H12 | M4~M7과 함께 | 각 기능을 만들 때 그 함수의 단위 시험을 함께 쓴다 |
 | 4 | A1, B12~B14, **B13(경계 측정)** | M4 | 대회 개최가 되는지와 시작 시각 경계 |
 | 5 | A2, B10·B11·B16~B20 | M5 | 문항과 승인 |
-| 6 | A3, B21~B27·B30~B32, **B25·B26(315초)**, **E19** | M6 | 응시와 제출. 315초를 실제로 기다린다. **E19**는 권한을 조인 뒤 A1~A4가 그대로 되는지 보는 회귀 시험이다 |
+| 6 | A3, B21~B27·B30~B32, **B25·B26(315초)**, **E19**, **E26~E29** | M6 | 응시와 제출. 315초를 실제로 기다린다. **E19**는 권한을 조인 뒤 A1~A4가 그대로 되는지 보는 회귀 시험이다. **E26~E29**는 제출 함수의 원자성·동시성·롤백을 본다 — **E26(정상 제출)을 먼저** 돌려야 나머지의 실패가 무슨 뜻인지 알 수 있다 |
 | 7 | A4·A5·A6, B28·B29·B33~B38 | M7 | 내 답안·순위표·정답 공개 |
 | 8 | A8, C27 | M8 | AI. **키 없는 상태를 먼저** |
 | 9 | A7 | M3 | 깃허브 로그인 (제출자가 직접) |
@@ -453,6 +489,10 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 - **알린 시각이 틀린 시각보다 늦으면 그 사례는 인정되지 않는다.** 공고 파일은 2026-12-04에
   커밋했으므로(`5963398`), 그 뒤에 만든 것은 모두 이 조건을 지킨다.
 - 고치지 않기로 판단했으면, **그 판단의 근거가 된 확인 결과**를 증거 다.로 적는다.
+- **시험 데이터를 지워서 「되돌리기」를 할 수 없다** 〔2026-12-05 추가〕. 응시와 답안은
+  트리거 T8·T3이 막는다(1절 주의, DESIGN 4.5절). 그래서 실패한 시험을 다시 돌릴 때는
+  **지우고 다시 하지 말고 새 대회·새 응시로 한 번 더 한다.** 증거에 두 번째 시도임을
+  적는다. `DISABLE TRIGGER` 로 지우는 길은 쓰지 않는다.
 
 ---
 
@@ -467,11 +507,11 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | B 규칙 준수 | 39 | 0 | 0 | 0 | **39** | — |
 | C 보안 허점 | 28 | 0 | 0 | 0 | **28** | — |
 | D 표지 | 19 | 0 | 0 | 0 | **19** | — |
-| E RLS·권한 | 22 | 0 | 0 | 0 | **22** | — |
+| E RLS·권한 | 33 | 0 | 0 | 0 | **33** | — |
 | F 키 보호 | 10 | 0 | 0 | 0 | **10** | — |
 | G MCP | 3 | 0 | 0 | 0 | **3** | — |
 | H 단위 시험 | 12 | 0 | 0 | 0 | **12** | — |
-| **합계** | **148** | **0** | **0** | **0** | **148** | — |
+| **합계** | **159** | **0** | **0** | **0** | **159** | — |
 
 - 이 표를 고치는 사람은 **그 군의 개별 표에서 상태를 먼저 고친 뒤** 여기 수를 맞춘다.
 - `통과`로 적기 전에 **증거를 저장했는지** 확인한다. 증거 없는 통과는 보고서에서 쓸 수
@@ -486,3 +526,6 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | 1판 | 2026-12-05 | 첫 판. 공고 3.3절을 기준으로 작성. 상태 규약과 증거 형식(0절), 공통 준비 S1~S7(1절), A군 기본 기능 8가지(2절), B군 규칙 준수 39건(3절), C군 보안 허점 28건(4절), D군 표지 45개와 화면 10곳 점검 19건(5절), E군 RLS·테이블 권한 14건(6절), F군 `service_role` 키 보호 10건(7절), G군 Playwright·Supabase MCP 3건(8절), H군 규칙 판정 함수 단위 시험 12건(9절), 실행 순서(10절), 실패했을 때의 증거 절차(11절), 결과 기록표(12절). **합계 140건이 모두 `☐ 미실행`이다. 하나도 실행하지 않았다** |
 | 2판 | 2026-12-05 | **DESIGN 5판(읽기 전용 DB 조회 반영)에 맞추어 E군을 늘렸다. 기존 E1~E13의 번호는 바꾸지 않았다.** ① **E4를 고쳐** `PUBLIC` 피부여자 검사(`pg_class.relacl` 의 `=` 항목)와 **`D`(TRUNCATE) 잔존 여부**를 함께 보게 했다 — `TRUNCATE` 는 RLS가 막지 못한다(DESIGN 5.1절). ② **E14** `service_role` 의 표별 SELECT·INSERT·UPDATE·DELETE 20칸을 `has_table_privilege` 로 확인. ③ **E15·E15-참** 함수 `proacl` 에 `PUBLIC`(`=X/`) 항목과 `NULL` 기본값이 남지 않았는지 확인. ④ **E16** T1~T8의 `proconfig` 에 `search_path=pg_catalog, public` 이 있고 `prosecdef` 가 `false`(`SECURITY INVOKER`)인지 확인. ⑤ **E17** 보안·성능 어드바이저에 우리 함수의 `function_search_path_mutable` 경고가 없는지 확인(2026-12-05에 이미 있던 `public.rls_auto_enable()` 경고 2건의 변화도 적는다). ⑥ **E18·E19 회귀 시험** — `PUBLIC` 의 함수 EXECUTE를 회수한 **직후** Auth 로그인이 되는지(E18, M2 5)단계 바로 뒤)와, 앱이 생긴 뒤 A1~A4 흐름이 그대로 되는지(E19, M6). 더해 6절 머리에 **DESIGN 5판 변경 ↔ 시험 짝 표**를 넣고, G2의 조회 목록에 E14~E17을 더하고, 10절 실행 순서를 `2-가(E2~E10, E12~E17)`·`2-나(E18, 5)단계 직후)`·`2-다(E11, 맨 마지막)`·`6(E19)`로 쪼갰다 — `FORCE ROW LEVEL SECURITY`를 맨 마지막에 적용한다는 DESIGN 5.2절 7)단계와 순서가 어긋나지 않게 했다. 0.1절의 「Supabase 프로젝트도 만들지 않았다」를 **사실에 맞게** 고쳤다 — 프로젝트는 만들었고, 테이블은 없고, **읽기 전용 `SELECT` 조회는 실행했으며 데이터·설정을 바꾸는 SQL은 실행하지 않았다**. **E군 14건 → 21건, 합계 140건 → 147건. 신규 7건 모두 `☐ 미실행`이고, 기존 140건의 상태도 그대로 `☐ 미실행`이다** |
 | 3판 | 2026-12-05 | **`db/schema.sql` 자체 검토에서 찾은 설계 틈 1건을 시험으로 덮었다.** **E20** 추가 — T2ⓑ: 아직 시작 전인 대회의 `starts_at`을 **과거로 옮기는** UPDATE가 거부되는지, 그리고 **`starts_at`을 건드리지 않는 정상 UPDATE(`title` 수정)는 성공하는지** 함께 본다(막으면 시작 뒤의 정상 UPDATE가 모두 거부되는 T7류 함정이 된다). 6절 머리의 짝 표에 그 줄을 더하고(표 제목도 「DESIGN 5·6판에서 바뀐 것」으로 고쳤다), DESIGN 5.2절 6)단계를 6-가)·6-나) 로 쪼갠 변경은 **기존 E10·E15가 그대로 확인한다**는 줄을 같은 표에 더했다 — **새 시험을 만들지 않았다.** 10절 실행 순서 `2-가`에 E20을 넣었다. **기존 E1~E19의 번호와 내용은 바꾸지 않았다. E군 21건 → 22건, 합계 147건 → 148건. 신규 1건은 `☐ 미실행`이고 기존 147건의 상태도 그대로다** |
+| 4판 | 2026-12-05 | **`db/schema.sql` 적용 전 정적 검토에서 승인된 범위만 반영(조회·SQL을 실행하지 않았다).** ① **E1에 전제조건을 못 박았다** — S3의 setter 계정과 `qz_profiles` 행이 먼저 있어야 하고, INSERT 값이 T1을 만족해야 한다. 외래 키 위반과 `T1:` 거부는 **RLS 우회 실패가 아니라는 것**을 예상 결과에 적었다(그렇지 않으면 E1-대가 멀쩡한 설계를 「무너졌다」로 오진하게 한다). 1절에 ① 1부 적용 → ② S3 → ③ `qz_profiles` 행 → ④ E1 순서를 적고, 10절 1번에도 적었다. ② **E13을 넓혔다** — `CREATE TABLE` 자체의 성공(회수 뒤 DDL이 되는지 보는 **유일한 시험**)과 **`relacl`·`relrowsecurity` 조회**를 더했다. 읽히지 않는 것만으로는 RLS 때문인지 권한 때문인지 가릴 수 없다. 10절 `2-나`를 `E18 · E13` 으로 고쳐 **7절 회수 직후**에 돌리게 했다(`2-가` 범위는 `E2~E10, E12, E14~E17` 로 고쳤다). ③ **E15에 `REVOKE` 경고 확인 절차를 더했다** — Postgres는 GRANT 권한이 없는 객체에 대해 오류가 아니라 `WARNING: no privileges could be revoked` 를 내고 문장을 성공으로 끝내므로, **회수 출력의 경고까지 증거로 남긴다.** 조회에 `proowner` 를 더했다(DESIGN 5.2절 주의 8). ④ **E21·E22·E23 신규** — 1부를 돌리기 **전에** 하는 읽기 전용 사전 조회(`auth.users` 참조 권한 / 생성 열 식의 불변성과 만드는 롤 / `public` 함수 소유자와 이벤트 트리거). 10절에 **0번** 순서로 넣었다. ⑤ **1절과 11절에 삭제 운영 규칙** 〔제출자 결정〕 — 응시·답안은 지울 수 없으므로 시험 대회 제목 맨 앞에 `[시험]` 을 붙이고, 깨끗한 DB가 필요하면 프로젝트를 새로 만들며, `DISABLE TRIGGER` 는 쓰지 않는다. 실패한 시험은 지우고 다시 하지 말고 새 대회로 한 번 더 한다. **스키마의 삭제 동작은 바꾸지 않았다.** **기존 E1~E20의 번호는 그대로이고, E1·E13·E15는 내용을 넓혔을 뿐 시험의 목적을 바꾸지 않았다. E군 22건 → 25건, 합계 148건 → 151건. 신규 3건은 `☐ 미실행`이고 기존 148건의 상태도 그대로다. D1~D4는 이번 판에 넣지 않았다.** |
+| 5판 | 2026-12-05 | **DESIGN 8판(정적 검토 D1·D4 반영)에 맞추어 시험 2건을 더했다.** ① **E24** — T6이 `question_order`·`choice_order` 변경을 거부하는지, 그리고 **두 열을 건드리지 않는 정상 UPDATE(`leave_count` +1)는 성공하는지** 함께 본다(막으면 T7·T2ⓑ류 함정이 된다). 제출 UPDATE가 그대로 되는지는 **E19**가 본다. ② **E25** — `choices` 원소에 NULL이 든 INSERT가 CHECK에 거부되고, 정상 배열은 성공하는지 본다. 6절 머리의 짝 표에 D1·D4 줄과 **D2·D3을 넣지 않았다는 줄**을 더하고, 10절 실행 순서 `2-가`에 E24·E25를 넣었다. **D2·D3(제출 뒤 답안 INSERT 금지, 답안-대회 일치)에는 시험을 만들지 않았다** — DESIGN 10.1절 3-a가 `submitted_at`을 먼저 쓰고 3-b가 답안을 INSERT하므로 그 트리거는 정상 제출을 전부 막는다. 3-a·3-b 순서를 바꾸는 결정이 먼저다. **기존 E1~E23의 번호와 내용은 바꾸지 않았다. E군 25건 → 27건, 합계 151건 → 153건. 신규 2건은 `☐ 미실행`이고 기존 151건의 상태도 그대로다** |
+| 6판 | 2026-12-05 | **DESIGN 9판(제출을 함수 하나로 바꿔 원자성·동시성을 해결)에 맞추어 시험 6건을 더했다.** **E26** 정상 제출이 RPC 한 번으로 되고 답안·제출 시각이 함께 생기는지, 그리고 사용자 정의 SQLSTATE가 `error.code` 로 그대로 오는지. **E27** 동시 제출 2건 중 1건만 접수되고 다른 하나가 `QZ001` 인지(함수 ①의 `FOR UPDATE` 가 듣는지). **E28** 제출한 뒤 답안 INSERT가 T9에 거부되는지. **E29** 부분 실패가 **전부 되돌아가고**(답안 0건·`submitted_at` NULL) 재시도가 되는지 — `QZ004`(다른 대회 문항)와 `QZ003`(중복 문항) 두 경우. **E30** 제출 RPC의 `EXECUTE` 가 `service_role` 에만 있고 `prosecdef`=false·`search_path` 고정인지 — **1부 멈춤 목록에 넣었다**(부여를 빠뜨리면 제출이 전부 실패한다). **E31** `$PUB` 과 로그인 토큰으로 `/rest/v1/rpc/qz_submit_attempt` 를 부르면 권한 오류인지(404가 아니라 권한 오류여야 맞다). 6절 머리의 짝 표에 9판 변경 4줄을 더하고, 10절 실행 순서 `2-나`에 E30·E31, 6번에 E26~E29를 넣었다. **기존 E1~E25의 번호와 내용은 바꾸지 않았다. E군 27건 → 33건, 합계 153건 → 159건. 신규 6건은 `☐ 미실행`이고 기존 153건의 상태도 그대로다** |
