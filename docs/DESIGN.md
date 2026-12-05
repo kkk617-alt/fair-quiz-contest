@@ -416,7 +416,7 @@ is_late boolean GENERATED ALWAYS AS (
 | # | 트리거 | 무엇을 막나 | 공고 근거 |
 |---|---|---|---|
 | T1 | `qz_contests` BEFORE INSERT | `starts_at <= now()`이면 거부. `ends_at - starts_at` 범위 밖이면 거부(CHECK와 이중) | 2.2-3 |
-| T2 | `qz_contests` BEFORE UPDATE | 그 대회의 `starts_at`이 이미 지났으면 `starts_at`·`ends_at`·`source_text` 변경을 거부 | 2.2-3 |
+| T2 | `qz_contests` BEFORE UPDATE | ⓐ 그 대회의 `starts_at`이 이미 지났으면 `starts_at`·`ends_at`·`source_text` 변경을 거부. ⓑ **아직 시작 전이어도 `NEW.starts_at <= now()`이면 거부** 〔2026-12-05 추가〕 — ⓐ만으로는 시작 전 대회의 `starts_at`을 **과거로 옮기는** 경로가 열려 있었다(아래 설명) | 2.2-3 |
 | T3 | `qz_questions` BEFORE INSERT / UPDATE / DELETE | 그 문항이 속한 대회의 `starts_at`이 지났으면 **모두 거부**(추가·삭제·수정·승인·승인 취소) | 2.2-3 |
 | T4 | `qz_profiles` BEFORE UPDATE | `role` 또는 `user_id`가 바뀌면 거부 | 2.1, 2.3-5 |
 | T5 | `qz_questions` BEFORE UPDATE | `approved`를 `false → true`로 바꿀 때 **승인 4조건**을 검사해 어기면 거부 | 2.5-3 |
@@ -424,6 +424,18 @@ is_late boolean GENERATED ALWAYS AS (
 | T7 | `qz_attempts` BEFORE UPDATE | `leave_count`는 **그대로이거나 정확히 1 증가**만 허용(`NEW.leave_count = OLD.leave_count OR NEW.leave_count = OLD.leave_count + 1`). 감소·0 되돌리기·2 이상 증가 거부 | 2.2-8, 2.3-5 |
 | T8 | `qz_responses` BEFORE UPDATE / DELETE | 모두 거부. 제출한 답안은 고칠 수 없다 | 2.2-4, 2.3-5 |
 
+- **T2의 ⓑ 조건을 왜 더했나** 〔2026-12-05 추가, `db/schema.sql` 자체 검토에서 찾음〕.
+  T1은 BEFORE **INSERT** 만이고, ⓐ는 `OLD.starts_at`이 **이미 지난** 대회만 지킨다. 그래서
+  **아직 시작 전인 대회**를 UPDATE로 `starts_at = 어제`로 옮기는 경로가 트리거에 없었다.
+  길이 CHECK(6분~24시간)는 `ends_at`을 함께 옮기면 통과하므로 CHECK로도 막히지 않는다.
+  그 상태가 되면 「시작 시각은 지금 이후」(2.2-3)가 깨지고, 더해 그 대회는 **곧바로 시작한
+  것이 되어** 문항을 못 고치고(T3) 응시가 열린다. 그래서 ⓑ로 막는다.
+  - 검사식: `NEW.starts_at IS DISTINCT FROM OLD.starts_at AND NEW.starts_at <= now()` → 거부.
+    **`starts_at`을 건드리지 않는 UPDATE는 막지 않는다** — 그러지 않으면 시작 시각이 지난
+    대회의 `title` 수정 같은 정상 UPDATE가 모두 막힌다(T7에서 겪은 것과 같은 함정).
+  - 이 조건은 **공고에 없는 제한을 더하는 것이 아니다.** 2.2절 3번의 「시작 시각은 지금
+    이후여야 함」을 INSERT에만 적용하다가 UPDATE에서 놓친 것을 메우는 것이다.
+  - **〔확인 전〕** 실제로 거부하는지는 확인하지 않았다 → TEST-PLAN **E20**
 - **T7을 「1 증가만」으로 쓰면 안 된다.** 제출 UPDATE(10.1절 3-a)는 `leave_count`를 건드리지
   않으므로, 「반드시 1 증가」로 쓰면 **제출이 트리거에 막힌다.** 그래서 「그대로이거나 1 증가」로
   적는다. (5.8절 모순 점검 ①에서 찾은 것)
@@ -588,11 +600,26 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 
 -- ── 6) 트리거 함수는 public 이 아닌 전용 스키마에 둔다 ──────────────────
 --      (PostgREST 에 노출하지 않는다)
+--
+--   【순서 주의 — 6)은 두 토막으로 나누어 실행한다】 〔2026-12-05 추가〕
+--   `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA …` 은 **그 명령을 실행하는 시점에 그
+--   스키마에 있는 함수**에만 걸린다. 앞으로 만들 함수에는 걸리지 않는다. 그래서 이 한 줄을
+--   스키마를 만든 직후에 실행하면 **함수가 0개여서 아무 효과가 없다.**
+--   T1~T8 을 만든 뒤에 실행해야 비로소 그 8개에 걸린다.
+--     6-가) 스키마를 만들고 **스키마 자체**의 권한을 회수한다 — 함수 생성 **전**
+--     6-나) **함수 EXECUTE** 를 회수한다 — 함수 생성(4.5절 T1~T8) **뒤**
+--   `db/schema.sql` 은 이 순서로 적혀 있다(0절 → 3절 함수 생성 → 7-2절 회수).
+
+-- 6-가) 함수 생성 **전**
 CREATE SCHEMA IF NOT EXISTS qz_internal;
 REVOKE ALL ON SCHEMA qz_internal FROM PUBLIC, anon, authenticated;
-REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA qz_internal FROM PUBLIC, anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA qz_internal
   REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+--   `ALTER DEFAULT PRIVILEGES` 는 **앞으로 만들** 함수에 걸리므로 여기(함수 생성 전)에
+--   두는 것이 맞다. 다만 주의 1 그대로 이 한 줄에 기대지 않고 6-나) 를 반드시 함께 쓴다.
+
+-- 6-나) 함수 생성 **뒤** — 4.5절의 T1~T8 을 만든 다음에 실행한다
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA qz_internal FROM PUBLIC, anon, authenticated;
 --   〔확인할 것〕 트리거가 service_role 접속에서도 실행되려면 그 롤에 이 스키마의 USAGE 가
 --   필요할 수 있다. 막히면 아래를 더한다 (anon·authenticated 에는 주지 않는다)
 --     GRANT USAGE ON SCHEMA qz_internal TO service_role;
@@ -629,6 +656,15 @@ ALTER TABLE qz_responses FORCE ROW LEVEL SECURITY;
    회수만 하고 부여를 잊는 상태를 만들지 않는다.
 6. **표를 하나 더할 때마다 2)·3) 두 줄을 함께 적는다.** 회수 한 줄만 적으면 서버가 막히고,
    부여 한 줄만 적으면 브라우저에 열린다.
+7. **`REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA …` 는 함수를 만든 뒤에 실행한다**
+   〔2026-12-05 추가〕. 이 명령은 **그 시점에 있는 함수**에만 걸리고 앞으로 만들 함수에는
+   걸리지 않는다. 그래서 `qz_internal` 의 회수는 6-나) 로 떼어 **T1~T8 생성 뒤**에 둔다.
+   스키마를 만든 직후에 실행하면 **함수가 0개여서 아무 효과가 없다.** 같은 까닭으로 5)
+   단계의 `public` 스키마 회수도 **우리가 `public` 에 함수를 만들지 않는다는 전제**에서만
+   한 번으로 끝난다 — `public` 에 함수를 만들게 되면 그때 다시 회수해야 한다.
+   실제 실행 순서는 `db/schema.sql` 이 기준이다: 0절(스키마·스키마 권한 회수) →
+   1~2절(표·인덱스) → 3~4절(함수·트리거) → 5절(RLS) → 6절(테이블 권한) →
+   7절(함수 EXECUTE 회수) → 〔멈춤: E1·E9·E14·E18〕 → 8절(FORCE RLS).
 
 - 〔확인할 것〕 Supabase는 `public` 스키마의 테이블에 `anon`·`authenticated` 권한을 기본으로
   주므로, **위 REVOKE가 실제로 적용되었는지** Supabase MCP로 테이블 권한을 조회해 확인한다.
@@ -1799,3 +1835,4 @@ PRD 13.3의 P-계열에 더해, 이 설계가 필요로 하는 것:
 | 3판 | 2026-12-05 | **보안 설계 상호 모순 점검(5.8절 신설).** 문서 대조로 **모순 3건을 찾아 고침** — ① 트리거 T7을 「1 증가만」으로 쓰면 `leave_count`를 건드리지 않는 **제출 UPDATE가 막힌다** → 「그대로이거나 1 증가」로 고침, ② 「응시 시작에서 `role`을 보지 않는다」가 「역할 없는 사용자도 응시 가능」으로 읽혀 PRD FR-1.3과 어긋났다 → 「`role` **값**은 안 보지만 `qz_profiles` **행은 있어야 한다**」로 또렷이 하고 가드를 `requireProfile`로 바꿈(9.2·8.2·5.6.3절), ③ 5.6.2절이 뷰를 금지하는데 4.4절이 대안으로 뷰를 들었다 → 뷰 대안 삭제. **모순 없음을 확인한 짝 10가지**와 **확인하지 않은 가정 7가지**를 표로 적음(가정 1 = `service_role`이 RLS를 우회한다는 것으로, 설계 전체가 걸려 있어 M2의 첫 확인 항목). 그 밖에 5.2절에 `qz_internal`의 USAGE 주의와 `ALTER DEFAULT PRIVILEGES`에 기대지 않는다는 주의·적용 순서, 4.5절에 트리거 이름 순서 규칙, 5.5절에 `server/queries.ts`를 더함. **3.4절에 새 Supabase 프로젝트 생성 가능 여부를 확인하지 못했다는 사실**(대시보드 로그인 끊김, 일시정지 프로젝트는 깨우지 않음)을 적음 |
 | 4판 | 2026-12-05 | **제출자 결정 2건을 반영.** ① 근거의 출처 열 이름을 **`evidence_source`로 통일** — 4.1절 ER 다이어그램이 `evidence_src`로 줄여 적어 4.2절·PRD와 어긋났던 것을 고침. ② **트리거 함수를 `SECURITY INVOKER`로 결정**하고 4.5절에 까닭(`SECURITY DEFINER` + `FORCE ROW LEVEL SECURITY`면 T5의 `source_text` 조회가 0행이 되어 승인이 언제나 거부된다)과 **아직 확인하지 않았다는 사실**을 적음. 5.8.3절 가정 3에 그 의존 관계를 더함. 3.4절은 Supabase 프로젝트를 **실제로 만든 결과**로 갱신(이름 `fair-quiz-contest`, 리전 서울 `ap-northeast-2`, 참조값 `yigohfbgymwbystgukih`, 뭄바이 프로젝트는 없어졌다는 기록, 확인 못 한 항목 분리 — 커밋 `233c0e4`). **DB 설계·접근 제한·흐름은 그 밖에 바꾸지 않았다.** |
 | 5판 | 2026-12-05 | **2026-12-05 읽기 전용 DB 조회 결과를 반영(조회만 했고 SQL 변경·DDL·권한 변경은 하지 않았다).** ① 함수 `EXECUTE` 회수에 **`PUBLIC` 을 포함** — 조회에서 `public.rls_auto_enable()` 의 `proacl` 이 `NULL`(= PUBLIC 에게 EXECUTE)이어서 `anon`·`authenticated` 만 회수하면 권한이 남는다(5.2절 5)·6)단계). ② **`service_role` 에 표별 `GRANT SELECT, INSERT, UPDATE, DELETE` 를 명시** — 조회에서 `postgres` 가 만든 표의 기본 권한이 `service_role` 에도 `Dxtm` 뿐이었고, BYPASSRLS 는 테이블 권한을 대신하지 못한다(5.2절 3)단계, 주의 5, 5.2절 롤 표). ③ **`TRUNCATE`·`REFERENCES`·`TRIGGER`·`MAINTAIN` 은 RLS 정책의 적용 대상이 아니므로 `REVOKE` 1겹뿐**이라는 사실을 적음(5.1절, 5.2절 주의 4). ⑤ **T1~T8 함수에 `SET search_path = pg_catalog, public` 고정**과 본문 스키마 수식을 적음(4.5절, 5.6.4절) — 어드바이저의 `function_search_path_mutable` 경고 대비. **`SECURITY INVOKER` 결정은 바꾸지 않았다.** 더해 5.2절 끝에 **「조회로 확인한 것」 7가지와 「아직 확인하지 않은 것」 6가지**를 분리해 적고, 5.8.3절 가정 1·2 에 카탈로그 근거를 「보강」 줄로 붙였다(**가정 개수는 그대로 7가지**, 미확인 상태 유지). |
+| 6판 | 2026-12-05 | **`db/schema.sql` 첫 판을 쓰면서 찾은 2건을 반영(SQL은 어느 DB에도 실행하지 않았다).** ② **5.2절 6)단계를 6-가)·6-나) 로 쪼갰다** — `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA …` 은 **그 시점에 있는 함수**에만 걸리므로, 스키마를 만든 직후에 실행하면 **함수가 0개여서 아무 효과가 없다.** 스키마 자체의 권한 회수와 `ALTER DEFAULT PRIVILEGES` 는 함수 생성 **전**(6-가), 함수 EXECUTE 회수는 T1~T8 생성 **뒤**(6-나)로 두고, 주의 7에 까닭과 `db/schema.sql` 의 실제 실행 순서를 적었다. **회수 대상(`PUBLIC`·`anon`·`authenticated`)과 내용은 바꾸지 않았다.** ③ **4.5절 T2에 조건 ⓑ를 더했다** — T1은 BEFORE INSERT 만이고 ⓐ는 이미 시작한 대회만 지켜서, **아직 시작 전인 대회의 `starts_at` 을 과거로 옮기는** UPDATE 경로가 열려 있었다(`ends_at` 을 함께 옮기면 길이 CHECK도 통과한다). `NEW.starts_at IS DISTINCT FROM OLD.starts_at AND NEW.starts_at <= now()` 이면 거부하고, **`starts_at` 을 건드리지 않는 UPDATE는 막지 않는다**(막으면 시작 뒤의 정상 UPDATE가 모두 거부되는 T7류 함정이 된다). 공고 2.2절 3번을 INSERT에만 적용하다 UPDATE에서 놓친 것을 메우는 것이므로 **공고에 없는 제한을 더한 것이 아니다.** 동작은 **확인 전** → TEST-PLAN **E20**. `SECURITY INVOKER`·`search_path` 고정·`PUBLIC` 포함 회수·`service_role` 명시 GRANT·정책 0개는 **그대로 유지했다.** |
