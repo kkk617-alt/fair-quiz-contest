@@ -129,6 +129,17 @@
   활성 1개(`kkk617-alt's Project`) + 일시정지 1개(`kkk617Project`)였다. 새로 만들면
   활성 2개가 되어 한도에 꽉 찬다. **일시정지된 `kkk617Project`를 깨우면 한도를 넘을 수
   있으므로, 마감까지 깨우지 않는다.**
+- **〔확인 못 함 — 2026-12-05〕 새 프로젝트를 실제로 만들 수 있는지 확인하지 못했다.**
+  클로드의 브라우저에서 Supabase 대시보드를 열었더니 로그인이 끊겨 로그인 화면으로
+  돌아갔다(`https://supabase.com/dashboard/sign-in`). 클로드는 제출자 대신 로그인하지
+  않으며, **일시정지된 프로젝트를 깨우지도 않았다.** 아래 두 가지는 **아직 확인하지 않은
+  것**이다.
+  - 조직 `kkk617`의 현재 활성·일시정지 프로젝트 수가 2026-12-04와 같은지
+  - 그 상태에서 「New project」가 실제로 눌리는지(무료 요금제가 일시정지 프로젝트를 활성
+    한도에 넣는지)
+  → 제출자가 대시보드에 로그인한 뒤 확인한다. 만들 수 없으면 **깨우지 말고 제출자에게
+    알리고**, 13.2 Q1 결정을 다시 물어야 한다(기존 프로젝트 재사용도 공고 2.7.2항이
+    허용한다). 이것이 `docs/PLAN.md` M2의 첫 관문이다.
 - 공고 1.1절은 **채점 기간(12/15~16)에 DB가 일시정지되지 않아야** 한다고 적고, 무료
   프로젝트는 7일 쓰지 않으면 일시정지된다. 새 프로젝트를 12/05에 만들면 12/12쯤 한 번은
   써야 한다. 개발 기간에는 매일 쓰므로 문제가 없고, **마감(12/14) 뒤 12/15 이전에 한 번
@@ -348,9 +359,12 @@ is_late boolean GENERATED ALWAYS AS (
   답안」을 지각으로 적으므로, 300초까지는 제한 시간 안이다. 채점 프로그램은 315초쯤에
   제출하므로(2.6.10) 지각으로 판정된다.
 - 〔확인할 것〕 `extract(epoch FROM interval)`과 `floor`가 생성 열에 쓸 수 있는 불변 함수인지
-  실제 Supabase Postgres에서 확인한다. 거부되면 대안은 ① 제출할 때 서버가 계산해 보통 열에
-  넣고 트리거로 UPDATE를 막는 방식, ② 뷰에서 계산하는 방식이다. 어느 쪽이든 「값은 한
-  군데에만 둔다」는 원칙은 지킨다.
+  실제 Supabase Postgres에서 확인한다. **아직 확인하지 않았다.** 거부되면 대안은
+  **제출할 때 서버가 계산해 보통 열에 넣고 트리거로 그 열의 UPDATE를 막는 방식**이다.
+  어느 쪽이든 「값은 한 군데에만 둔다」는 원칙은 지킨다.
+  - **뷰로 계산하는 대안은 쓰지 않는다.** 뷰에는 RLS가 직접 걸리지 않고 뷰를 만든 사람의
+    권한으로 돌 수 있어, 5.6.2절에서 「뷰를 만들지 않는다」로 정했다. 두 절이 어긋나지 않게
+    여기서도 뷰를 뺀다. (5.8절 모순 점검 ③)
 
 ### 4.5 트리거로 못 박을 규칙
 
@@ -366,8 +380,16 @@ is_late boolean GENERATED ALWAYS AS (
 | T4 | `qz_profiles` BEFORE UPDATE | `role` 또는 `user_id`가 바뀌면 거부 | 2.1, 2.3-5 |
 | T5 | `qz_questions` BEFORE UPDATE | `approved`를 `false → true`로 바꿀 때 **승인 4조건**을 검사해 어기면 거부 | 2.5-3 |
 | T6 | `qz_attempts` BEFORE UPDATE | `started_at`·`contest_id`·`player_id` 변경 거부. `submitted_at`과 `score`는 **NULL일 때 한 번만** 쓸 수 있고, 이미 값이 있으면 거부 | 2.2-4, 2.3-5 |
-| T7 | `qz_attempts` BEFORE UPDATE | `leave_count`는 **1 증가만** 허용(`NEW.leave_count = OLD.leave_count + 1`). 감소·0 되돌리기 거부 | 2.2-8, 2.3-5 |
+| T7 | `qz_attempts` BEFORE UPDATE | `leave_count`는 **그대로이거나 정확히 1 증가**만 허용(`NEW.leave_count = OLD.leave_count OR NEW.leave_count = OLD.leave_count + 1`). 감소·0 되돌리기·2 이상 증가 거부 | 2.2-8, 2.3-5 |
 | T8 | `qz_responses` BEFORE UPDATE / DELETE | 모두 거부. 제출한 답안은 고칠 수 없다 | 2.2-4, 2.3-5 |
+
+- **T7을 「1 증가만」으로 쓰면 안 된다.** 제출 UPDATE(10.1절 3-a)는 `leave_count`를 건드리지
+  않으므로, 「반드시 1 증가」로 쓰면 **제출이 트리거에 막힌다.** 그래서 「그대로이거나 1 증가」로
+  적는다. (5.8절 모순 점검 ①에서 찾은 것)
+- **트리거 이름을 붙이는 규칙**: 같은 테이블·같은 때에 BEFORE 트리거가 여러 개면 Postgres는
+  **이름의 알파벳 순서**로 실행한다. `qz_questions`에는 T3(때 검사)와 T5(승인 4조건)가 함께
+  걸리므로, 때 검사가 먼저 나오도록 `t3_…`·`t5_…`처럼 이름을 붙인다. 둘 다 거부하므로 결과는
+  같지만, 오류 문구가 또렷해진다.
 
 T5의 승인 4조건 (공고 2.5절 3번 그대로):
 
@@ -460,6 +482,9 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 -- 트리거 함수는 public 이 아닌 전용 스키마에 둔다 (PostgREST 에 노출하지 않는다)
 CREATE SCHEMA IF NOT EXISTS qz_internal;
 REVOKE ALL ON SCHEMA qz_internal FROM anon, authenticated;
+--   〔확인할 것〕 트리거가 service_role 접속에서도 실행되려면 그 롤에 이 스키마의 USAGE 가
+--   필요할 수 있다. 막히면 아래를 더한다 (anon·authenticated 에는 주지 않는다)
+--     GRANT USAGE ON SCHEMA qz_internal TO service_role;
 
 -- 테이블 소유자에게도 RLS 를 적용한다
 --   〔확인할 것〕 service_role 의 서버 접속이 막히지 않는지 먼저 확인한 뒤 적용 (5.6.2절)
@@ -470,9 +495,19 @@ ALTER TABLE qz_attempts  FORCE ROW LEVEL SECURITY;
 ALTER TABLE qz_responses FORCE ROW LEVEL SECURITY;
 ```
 
-위 SQL은 **설계안**이다. 실제 적용은 M2 단계에서 하고, `db/schema.sql`은 적용한 DB에서
-내보낸다(4.6절). 새 프로젝트를 쓰기로 했으므로(3.3절) `ALTER DEFAULT PRIVILEGES`가 다른
-과제의 테이블에 영향을 주지 않는다.
+위 SQL은 **설계안**이다. **아직 어느 DB에도 적용하지 않았고, 동작을 확인하지도 않았다.**
+실제 적용은 M2 단계에서 하고, `db/schema.sql`은 적용한 DB에서 내보낸다(4.6절).
+
+적용 순서와 주의:
+
+1. **`ALTER DEFAULT PRIVILEGES`에 기대지 않는다.** 이 명령은 **그 명령을 실행한 롤이 앞으로
+   만드는** 객체에만 적용된다. Supabase가 `anon`·`authenticated`에게 주는 기본 권한이 다른
+   롤의 기본 권한 설정에서 올 수 있으므로, 이 한 줄로 전부 닫혔다고 볼 수 없다. **우리가
+   의지하는 것은 테이블마다 명시한 `REVOKE`**이고, 위 한 줄은 덧붙이는 보험이다.
+   그래서 **표를 하나 더할 때마다 그 표의 `REVOKE`를 손으로 적는다.**
+2. `FORCE ROW LEVEL SECURITY`는 **맨 마지막에** 적용한다. 그 앞에 서버가 정상으로 읽고
+   쓰는 것을 확인해야, 막혔을 때 원인이 이 한 줄임을 알 수 있다.
+3. 새 프로젝트를 쓰기로 했으므로(3.3절) 이 권한 변경이 다른 과제의 테이블에 닿지 않는다.
 
 - 〔확인할 것〕 Supabase는 `public` 스키마의 테이블에 `anon`·`authenticated` 권한을 기본으로
   주므로, **위 REVOKE가 실제로 적용되었는지** Supabase MCP로 테이블 권한을 조회해 확인한다.
@@ -535,6 +570,7 @@ lib/
   server/auth.ts         쿠키 → user_id → role
   server/guards.ts       로그인·역할·소유·때를 확인한 뒤에만 DB를 넘기는 가드 (5.6절)
   server/rules.ts        공고 2장의 규칙 판정 함수 (순수 함수로 두어 시험하기 쉽게)
+  server/queries.ts      화면이 볼 데이터를 고르는 조회 함수. 내려보낼 열을 여기서만 고른다
   server/ai.ts           OpenRouter 호출과 실패 처리 (12절)
   testids.ts             45개 표지 이름 상수 (철자 사고 방지)
 ```
@@ -607,7 +643,9 @@ lib/server/db.ts
 
 lib/server/guards.ts
   requireUser()                  → { userId }            로그인 확인
-  requireRole('setter')          → { userId, role }      로그인 + 역할 확인
+  requireProfile()               → { userId, role }      로그인 + qz_profiles 행이 있음
+                                                          (role 「값」은 따지지 않는다)
+  requireRole('setter')          → { userId, role }      로그인 + role 이 setter
   requireOwnContest(contestId)   → { userId, contest }   로그인 + 그 대회의 setter_id 본인
   requireEditableContest(id)     → { userId, contest }   위 + now() < starts_at   (2.2-3)
   requireOwnAttempt(attemptId)   → { userId, attempt }   로그인 + 그 응시의 player_id 본인
@@ -627,7 +665,7 @@ lib/server/guards.ts
 | `POST /api/contests/[id]/questions` | `requireEditableContest` | 선택지 4개, 정답 1~4, `approved=false` 강제 |
 | `POST /api/questions/[id]/approve` | `requireEditableContest`(문항→대회) | 승인 4조건, 이미 승인이면 거부 |
 | `POST /api/contests/[id]/ai-draft` | `requireEditableContest` | 자료 있음, 호출 횟수 |
-| `POST /api/contests/[id]/attempts` | `requireUser` | 9.2절 조건 5가지 (**역할은 보지 않는다**) |
+| `POST /api/contests/[id]/attempts` | `requireProfile` | 9.2절 조건들 (**`role` 값은 보지 않는다. 다만 `qz_profiles` 행은 있어야 한다**) |
 | `GET /api/attempts/[id]/clock` | `requireOwnAttempt` | — |
 | `POST /api/attempts/[id]/leave` | `requireOpenAttempt` | `+1`만 |
 | `POST /api/attempts/[id]/submit` | `requireOpenAttempt` | 10.1절 |
@@ -686,6 +724,54 @@ lib/server/guards.ts
   공고 3.3절 5번 나.의 「명령과 그 출력을 고치지 않고 붙인 원문」으로 쓸 수 있다.
 - 키를 한 번이라도 커밋했다면 **지우는 것만으로 끝나지 않는다.** 이력에 남으므로 Supabase
   대시보드에서 키를 새로 발급해 바꿔야 한다. 이력을 덮어쓰는 것은 공고 4.1절 1번이 금지한다.
+
+### 5.8 보안 설계가 서로 모순되지 않는지 점검 (2026-12-05)
+
+제출자가 RLS·테이블 권한·함수 실행 권한·`service_role` 키 보호·트리거·서버 가드가 서로
+어긋나지 않는지 확인하라고 했다. **문서를 읽고 대조한 결과**를 적는다.
+
+> **이 점검은 문서 대조다. 어느 것도 실제 DB나 배포 앱에서 실행해 확인하지 않았다.**
+> 아래 「확인하지 않은 가정」은 M2 단계에서 실행해 확인해야 한다.
+
+#### 5.8.1 찾은 모순 3건 — 고쳤다
+
+| | 모순 | 왜 문제인가 | 어떻게 고쳤나 |
+|---|---|---|---|
+| ① | **트리거 T7이 제출을 막는다** | T7을 「`leave_count`는 1 증가만 허용」으로 적었다. 그런데 제출 UPDATE(10.1절 3-a)는 `leave_count`를 건드리지 않는다. 「반드시 1 증가」면 **제출이 트리거에 거부되어 기본 기능 ③이 깨진다** | T7을 「**그대로이거나** 정확히 1 증가」로 고쳤다 (4.5절) |
+| ② | **「`role`을 보지 않는다」가 「역할 없는 사용자도 응시 가능」으로 읽힌다** | 9.2절은 응시 시작에서 `role`을 보지 않는다고 적었고, 8.2절 가드는 `requireUser`였다. 그러나 PRD FR-1.3은 역할 없는 사용자의 **응시 시작 요청을 거부**하라고 한다. 두 문장이 어긋났다 | 「`role` **값**은 따지지 않지만 `qz_profiles` **행은 있어야 한다**」로 또렷이 하고, 가드를 `requireProfile`로 바꿨다. `qz_attempts.player_id`의 외래 키가 DB에서도 같은 것을 막는다 (9.2절, 8.2절, 5.6.3절) |
+| ③ | **뷰를 금지하면서 대안으로 뷰를 들었다** | 5.6.2절은 「뷰를 만들지 않는다」(RLS가 뷰에 직접 걸리지 않음)고 정했는데, 4.4절은 생성 열이 안 될 때의 대안으로 「뷰에서 계산」을 들었다 | 4.4절에서 뷰 대안을 빼고, 「서버가 계산해 보통 열에 넣고 트리거로 그 열의 UPDATE를 막는 방식」만 남겼다 |
+
+#### 5.8.2 모순이 없음을 확인한 것 (문서 대조)
+
+| 짝 | 대조 결과 |
+|---|---|
+| RLS 전면 거부 ↔ 외부인 열람(2.1절) | 어긋나지 않는다. 외부인용 데이터는 RLS를 열지 않고 **서버가 열을 골라** 내려보낸다(5.3절). 공개 읽기 정책이 없어야 열이 새지 않는다 |
+| RLS 전면 거부 ↔ 테이블 권한 회수 | 같은 방향이다. 정책이 실수로 생겨도 GRANT가 없으면 막히고, GRANT가 되돌려져도 정책이 없으면 막힌다(5.1절) |
+| 함수 EXECUTE 회수 ↔ 트리거 동작 | **같은 함수가 아니다.** 트리거 함수는 `public`이 아니라 `qz_internal`에 두고, `anon`·`authenticated`에게는 그 스키마의 권한을 주지 않는다. 트리거를 **부르는 것은 사용자가 아니라 DB**다 |
+| 트리거 ↔ 서버 가드 | 겹치지만 어긋나지 않는다. 가드는 **요청을 막고**, 트리거는 **가드가 빠졌을 때 쓰기를 막는다.** 가드가 통과시킨 정상 동작을 트리거가 막지 않는지는 ①에서 걸러 고쳤다 |
+| 트리거 T3 ↔ T5 (같은 테이블·같은 때) | 둘 다 거부이므로 결과가 같다. 실행 순서는 이름의 알파벳 순이라 때 검사(T3)가 먼저 오도록 이름을 붙인다(4.5절) |
+| `service_role` RLS 우회 ↔ 트리거 | 트리거는 **RLS와 다른 층**이라 `service_role` 접속에도 걸린다. 그래서 서버 코드 사고를 막는 유일한 DB 층이다(5.6.4절) |
+| 생성 열 ↔ T6 | 생성 열은 애플리케이션이 쓸 수 없고, T6은 `started_at`·`submitted_at`·`score`를 지킨다. 겹치지 않는다 |
+| `CHECK ((submitted_at IS NULL) = (score IS NULL))` ↔ 제출 UPDATE | 어긋나지 않는다. 10.1절 3-a가 두 열을 **한 문장에서 함께** 넣기 때문이다. 둘을 따로 넣는 구현을 하면 이 CHECK에 걸린다 — 구현할 때 지켜야 할 제약이다 |
+| 키 보호 ↔ 서버 전용 모듈 | 같은 방향이다. `server-only`가 빌드를 깨뜨리고, 5.7절이 배포본에서 실제로 확인한다 |
+| `qz_contests.setter_id` 외래 키 ↔ `requireRole('setter')` | 같은 방향이다. 가드가 막고, 외래 키가 「`qz_profiles` 행이 없는 사람의 개최」를 DB에서 또 막는다 |
+
+#### 5.8.3 확인하지 않은 가정 — 실행해 확인해야 한다
+
+**아래는 확인하지 않았다. 「통과」가 아니라 「확인 전」이다.** 특히 가정 1은 **설계 전체가
+걸려 있는 것**이라 M2의 가장 첫 확인 항목으로 둔다.
+
+| # | 가정 | 틀리면 무슨 일이 생기나 | 틀렸을 때의 대비 |
+|---|---|---|---|
+| 1 | **`service_role`(secret 키) 접속이 RLS를 우회한다** | RLS를 켜고 정책을 0개로 두면 **서버도 아무것도 읽고 쓸 수 없어 앱이 전부 멈춘다.** 설계의 토대다 | 우회하지 않으면 ① `service_role`용 정책을 명시적으로 쓰거나 ② 접속 방식을 바꾼다. 어느 쪽이든 **PRD 5절의 결정을 다시 제출자에게 물어야** 한다 |
+| 2 | `FORCE ROW LEVEL SECURITY`가 `service_role` 접속을 막지 않는다 | 서버가 멈춘다 | **맨 마지막에 적용**하고, 막히면 적용하지 않는다. 그 사실을 이 문서에 적는다 (5.2절) |
+| 3 | 트리거가 `service_role` 접속에서도 실행된다. 필요하면 `qz_internal`의 USAGE만 더하면 된다 | 트리거가 돌지 않아 DB 방어층이 사라진다 | `GRANT USAGE ON SCHEMA qz_internal TO service_role` (anon·authenticated에는 주지 않는다) |
+| 4 | `ALTER DEFAULT PRIVILEGES`가 Supabase의 기본 권한 부여를 덮는다 | 나중에 만든 표가 `anon`에게 열린다 | **기대하지 않는다.** 표마다 `REVOKE`를 손으로 적는 것이 본 방어다 (5.2절 주의 1) |
+| 5 | 생성 열에 `extract(epoch …)`·`floor`를 쓸 수 있다 | 걸린 시간·지각 열을 만들 수 없다 | 4.4절의 대안(서버 계산 + 트리거로 UPDATE 금지) |
+| 6 | `qz_` 테이블에 Realtime 발행이 기본으로 꺼져 있다 | 변경 내용이 브라우저로 흘러갈 수 있다 | 새 프로젝트에서 발행 설정을 직접 확인해 끈다 |
+| 7 | publishable 키로 테이블·RPC를 때리면 **빈 결과나 권한 오류**가 돌아온다 | 데이터가 샌다 | 5.2절 재적용. 이 확인이 허점 점검의 1번 항목이다 |
+
+가정 1~7은 `docs/TEST-PLAN.md`의 **RLS·권한 시험**과 **키 보호 시험**에 그대로 들어간다.
 
 ---
 
@@ -860,7 +946,7 @@ lib/server/guards.ts
 | `POST /api/contests/[id]/questions` | 같음 | 같음 + 선택지 4개 / `correct_choice` 1~4 / **저장은 언제나 `approved=false`**(본문의 `approved`는 읽지 않는다) | 2.2-1, 2.2-2, 2.2-3 |
 | `POST /api/questions/[id]/approve` | 그 문항이 속한 대회의 `setter_id` 본인 | 소유 / `now() < starts_at` / **승인 4조건**(4.5절 T5와 같은 판정) / 이미 승인된 문항이면 거부 | 2.2-3, 2.5-3 |
 | `POST /api/contests/[id]/ai-draft` | 그 대회의 `setter_id` 본인 | 소유 / `now() < starts_at` / 자료가 비어 있지 않은가 / 호출 횟수 제한 → 12절 | 2.5-1, 2.5-2 |
-| `POST /api/contests/[id]/attempts` | 로그인 | 9.2절의 응시 시작 조건 5가지 | 2.1, 2.2-3, 2.2-4 |
+| `POST /api/contests/[id]/attempts` | 로그인 + `qz_profiles` 행 | 9.2절의 응시 시작 조건 (`role` 값은 보지 않음) | 2.1, 2.2-3, 2.2-4 |
 | `GET /api/attempts/[id]/clock` | 그 응시의 `player_id` 본인 | 소유. 서버 시각과 `started_at`만 돌려준다 | 2.2-5 |
 | `POST /api/attempts/[id]/leave` | 같음 | 소유 / 미제출 / **1 증가만** (본문의 숫자는 읽지 않는다) | 2.2-8 |
 | `POST /api/attempts/[id]/submit` | 같음 | 소유 / `submitted_at IS NULL` / 10절의 채점 | 2.2-4, 2.2-5, 2.2-6 |
@@ -883,7 +969,7 @@ lib/server/guards.ts
 ```
           (응시 행이 없음)
                 │ POST /api/contests/[id]/attempts  ← start-attempt
-                │ 조건 5가지를 모두 통과해야 생성
+                │ 9.2절 조건을 모두 통과해야 생성
                 ▼
         ┌──────────────────────┐
         │ 진행 중               │  submitted_at IS NULL
@@ -918,26 +1004,30 @@ lib/server/guards.ts
 
 ```
 1. 쿠키로 user_id 확인                       없으면 → 막힘
-2. 그 대회가 있는가                           없으면 → 막힘
-3. starts_at <= now() <= ends_at             아니면 → 막힘   (2.2-3)
-4. 승인 문항 수가 5 <= n <= 20               아니면 → 막힘   (2.2-3)
-5. contest.setter_id <> user_id              같으면 → 막힘   (2.1 자기 대회 금지)
-6. 그 대회의 자기 응시가 없는가               있으면 → 「이어 풀기」로 보냄 (2.2-4)
-   · role 은 보지 않는다 — 공고에 없는 제한을 더하지 않는다 (PRD 6.2 ③)
-7. 섞기 순서를 만든다
+2. 그 사람의 qz_profiles 행이 있는가          없으면 → 막힘   (PRD FR-1.3)
+   · role 「값」은 보지 않는다 (player 인지 setter 인지 따지지 않는다). 다만 역할이 아예
+     없는 사용자는 응시할 수 없다 — PRD FR-1.3 이 그렇게 정하고, qz_attempts.player_id 의
+     외래 키(→ qz_profiles.user_id)가 DB 에서도 이를 막는다
+   · 공고에 없는 제한을 더하지 않는다는 뜻은 「setter 를 막지 않는다」는 것이다 (PRD 6.2 ③)
+3. 그 대회가 있는가                           없으면 → 막힘
+4. starts_at <= now() <= ends_at             아니면 → 막힘   (2.2-3)
+5. 승인 문항 수가 5 <= n <= 20               아니면 → 막힘   (2.2-3)
+6. contest.setter_id <> user_id              같으면 → 막힘   (2.1 자기 대회 금지)
+7. 그 대회의 자기 응시가 없는가               있으면 → 「이어 풀기」로 보냄 (2.2-4)
+8. 섞기 순서를 만든다
    · question_order = 승인 문항 id 들을 섞은 배열
    · choice_order   = 문항마다 [1,2,3,4] 를 섞은 배열
-8. INSERT qz_attempts (started_at = now() ← 서버 시각, question_order, choice_order)
+9. INSERT qz_attempts (started_at = now() ← 서버 시각, question_order, choice_order)
    · UNIQUE 위반이 나면 (동시 요청) → 그 행을 찾아 "이어 풀기"로 처리. 새 행을 만들지 않는다
-9. /contests/[id]/attempt 로 보냄
+10. /contests/[id]/attempt 로 보냄
 ```
 
-- 7번의 섞기를 **응시 시작 때 한 번만** 하고 결과를 DB에 저장한다 〔클로드 판단〕.
+- 8번의 섞기를 **응시 시작 때 한 번만** 하고 결과를 DB에 저장한다 〔클로드 판단〕.
   PRD 12절이 「열로 저장할지 seed로 재현할지」를 설계로 넘겼다. 저장을 고른 까닭: 새로
   고치거나 다시 들어와도 **같은 순서**가 보장되어야 하는데(2.2-4, 2.2-7), seed에서 다시
   섞으면 섞기 함수를 바꾸는 순간 순서가 달라진다. 저장된 배열은 그런 사고가 없다.
-- 8번의 동시 요청 처리가 중요하다. 단추를 두 번 빠르게 누르거나 요청 2건을 **동시에**
-  보내면, 검사 6번을 둘 다 통과하고 INSERT가 2건 날 수 있다. **DB의 UNIQUE 제약이 최종
+- 9번의 동시 요청 처리가 중요하다. 단추를 두 번 빠르게 누르거나 요청 2건을 **동시에**
+  보내면, 검사 7번을 둘 다 통과하고 INSERT가 2건 날 수 있다. **DB의 UNIQUE 제약이 최종
   방어**다. 〔확인할 것〕 두 요청을 동시에 보내 응시가 1건만 생기는지 확인한다.
   (PRD 10절 10번)
 
@@ -1534,3 +1624,4 @@ PRD 13.3의 P-계열에 더해, 이 설계가 필요로 하는 것:
 |---|---|---|
 | 1판 | 2026-12-04 | 첫 판. 공고 2026-12-04 보완판과 PRD 5판(커밋 `489458d`)을 기준으로 작성. DB 설계(4절), RLS·테이블 권한(5절), 역할별 권한(6절), 화면·표지 배치(7절), 서버 경로(8절), 응시 흐름(9절), 채점 흐름(10절), 시각 처리(11절), AI 초안(12절), 금지 요청 차단 지점 28건(13절), 보안 수칙(14절), 기본 기능 추적(15절), 공고·PRD 대조(16·17절), 결정 대기 3건(18절) |
 | 2판 | 2026-12-05 | 제출자 결정 4건을 반영하고 **RLS 무정책 설계를 재검토**. ① **3.3·3.4절** 새 Supabase 프로젝트로 결정하고 무료 활성 2개 한도·일시정지·DB 비밀번호 주의를 적음. ② **3.2·12.2~12.4절** AI 공급자를 OpenRouter로, 키는 `OPENROUTER_API_KEY` 서버 환경 변수에만, 모델은 `OPENROUTER_MODEL`로 **분리해 추후 결정**, 키·모델이 없을 때의 **안내(실패) 경로를 먼저 구현**하도록 12.3절을 새로 씀. ③ **11.1절** D1을 **A안**으로 확정하고 `contest-starts` 기본값을 서버 시각 + 10분으로, 남은 위험과 경계 측정 방법을 적음. ④ **5.6절 신설(재검토)** — RLS 정책을 더 써도 `service_role` 접속은 우회하므로 서버 코드 사고를 막지 못한다는 점을 밝히고, 보완 ① RLS 밖의 입구를 닫음(**`public` 함수 EXECUTE 회수**, 트리거 함수를 `qz_internal` 스키마로, 뷰 금지, `FORCE ROW LEVEL SECURITY`, Auth 가입 노출의 뜻), 보완 ② **가드 함수 구조**(`lib/server/guards.ts`로 로그인·역할·소유·때 확인을 거치지 않으면 DB 핸들을 얻지 못하게 함 + 경로별 가드 표), 보완 ③ 트리거를 필수로 올림. ⑤ **5.7절 신설** — `service_role` 키가 브라우저로 나가지 않는지 확인하는 10가지 점검. ⑥ **17.3절** P17~P20 추가. ⑦ **18절** 결정 기록으로 바꾸고 남은 결정 대기 **0건** |
+| 3판 | 2026-12-05 | **보안 설계 상호 모순 점검(5.8절 신설).** 문서 대조로 **모순 3건을 찾아 고침** — ① 트리거 T7을 「1 증가만」으로 쓰면 `leave_count`를 건드리지 않는 **제출 UPDATE가 막힌다** → 「그대로이거나 1 증가」로 고침, ② 「응시 시작에서 `role`을 보지 않는다」가 「역할 없는 사용자도 응시 가능」으로 읽혀 PRD FR-1.3과 어긋났다 → 「`role` **값**은 안 보지만 `qz_profiles` **행은 있어야 한다**」로 또렷이 하고 가드를 `requireProfile`로 바꿈(9.2·8.2·5.6.3절), ③ 5.6.2절이 뷰를 금지하는데 4.4절이 대안으로 뷰를 들었다 → 뷰 대안 삭제. **모순 없음을 확인한 짝 10가지**와 **확인하지 않은 가정 7가지**를 표로 적음(가정 1 = `service_role`이 RLS를 우회한다는 것으로, 설계 전체가 걸려 있어 M2의 첫 확인 항목). 그 밖에 5.2절에 `qz_internal`의 USAGE 주의와 `ALTER DEFAULT PRIVILEGES`에 기대지 않는다는 주의·적용 순서, 4.5절에 트리거 이름 순서 규칙, 5.5절에 `server/queries.ts`를 더함. **3.4절에 새 Supabase 프로젝트 생성 가능 여부를 확인하지 못했다는 사실**(대시보드 로그인 끊김, 일시정지 프로젝트는 깨우지 않음)을 적음 |
