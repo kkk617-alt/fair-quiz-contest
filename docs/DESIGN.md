@@ -68,7 +68,7 @@
           │  auth.users (Auth 관리)       │   │ [Q2]         │
           │  qz_* 5+ 테이블               │   └──────────────┘
           │  RLS: 전면 거부 (정책 0개)      │
-          │  GRANT: anon·authenticated 회수│
+          │  GRANT: PUBLIC·브라우저 롤 회수│
           │  CHECK·UNIQUE·트리거로 규칙 못 박음│
           └──────────────────────────────┘
 ```
@@ -165,8 +165,9 @@
     → **TEST-PLAN E1을 DB 작업의 맨 처음에** 둔다. 막히면 `service_role`에 명시적
     `GRANT`를 넣는다
   - 테이블·RLS·테이블 권한·함수 실행 권한·키 노출의 실제 보안 상태. **아직 테이블을
-    하나도 만들지 않았고 SQL을 한 줄도 실행하지 않았다.** 5.8.3절의 가정 7가지는 그대로
-    미확인이다
+    하나도 만들지 않았다. 읽기 전용 MCP로 `SELECT` 조회만 실행했고**(5.2절 근거 표)
+    **데이터나 설정을 바꾸는 SQL은 한 줄도 실행하지 않았다**(INSERT·UPDATE·DELETE·DDL·
+    `GRANT`/`REVOKE`·함수 호출 모두 없다). 5.8.3절의 가정 7가지는 그대로 미확인이다
   - 새 DB 비밀번호를 제출자가 어디에 어떻게 보관했는지. 클로드는 보지 않았고 보지 않는다
   - 배포 앱이 이 프로젝트에 실제로 붙는지(환경 변수, Site/Redirect URL). M1~M2에서 확인한다
   - 서울 리전이 응답 속도에 주는 영향. 공고는 속도를 채점하지 않고, 제출·지각 판정은 모두
@@ -460,6 +461,36 @@ T5의 승인 4조건 (공고 2.5절 3번 그대로):
     걸려 있다. **확인 전까지 「된다」가 아니라 「그럴 것으로 설계했다」로 읽어야 한다.**
     확인은 TEST-PLAN **E1**(우회 여부)과 **E9**(트리거 실행), 그리고 T5를 직접 때려 보는
     시험으로 한다. 어긋나면 임의로 `SECURITY DEFINER`로 바꾸지 않고 제출자에게 알린다
+- **T1~T8 함수에는 `search_path` 를 고정한다** 〔2026-12-05 DB 조회에 따른 추가〕.
+  `SECURITY INVOKER` 는 **그대로 둔다**(위 결정). 그 위에 각 함수에 다음을 붙인다.
+
+  ```sql
+  CREATE FUNCTION qz_internal.t5_check_approval() RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY INVOKER              -- 위 결정. 바꾸지 않는다
+    SET search_path = pg_catalog, public
+  AS $$ ... $$;
+  ```
+
+  까닭 두 가지와 주의 세 가지.
+  - **Supabase 보안 어드바이저가 고정하지 않은 `search_path` 를 경고로 잡는다**
+    (`function_search_path_mutable`). 채점자가 어드바이저를 돌려 볼 수 있으므로 미리 막는다.
+    Supabase 자신의 `public.rls_auto_enable()` 도 `SET search_path TO 'pg_catalog'` 로 고정해
+    두었다(2026-12-05 조회로 확인).
+  - 고정하지 않으면 호출한 롤의 `search_path` 에 따라 같은 이름이 다른 객체로 풀릴 수 있다.
+    조회해 보니 MCP 접속의 `search_path` 는 `"$user", public` 이었다.
+  - **부작용 주의**: `search_path` 를 고정하면 함수 안의 이름 해석도 그 경로로 묶인다. T5가
+    보는 `SELECT source_text FROM qz_contests …`(위 승인 조건 ②)가 풀리도록 **`public` 을
+    경로에 넣고**, 더해 함수 본문에서는 표를 `public.qz_contests` 처럼 **스키마까지 적는다.**
+    그러면 경로가 바뀌어도 함수가 깨지지 않는다. `search_path = ''` 로 완전히 비우는 방식도
+    있으나, 그때는 내장 함수까지 모두 수식해야 해서 쓰지 않는다 〔클로드 판단〕.
+  - `public` 을 경로에 넣어도 **남이 그 스키마에 객체를 심어 이름을 가로챌 수는 없다.**
+    2026-12-05 조회에서 `public` 스키마의 ACL은 `anon`·`authenticated` 에게 **USAGE 만**
+    주고 CREATE 는 `pg_database_owner` 에만 있었다. 〔확인할 것〕 이 상태가 마감까지 유지되는지
+    E군 시험에서 함께 본다.
+  - **〔확인 전〕 고정한 `search_path` 로 T1~T8이 실제로 돌고 규칙을 거부하는지는 확인하지
+    않았다.** 함수를 만들어 일부러 어기는 SQL을 보내 봐야 안다 → TEST-PLAN **E9**.
+    고정 여부 자체는 **E16**(`proconfig`·`prosecdef` 조회), 어드바이저 경고는 **E17**
 - 〔확인할 것〕 T1~T8이 실제로 거부하는지, 트리거를 우회하는 경로(`COPY`, 대량 UPDATE)가
   없는지 Supabase MCP로 확인한다. (공고 3.3절 4번의 증거로도 쓴다)
 
@@ -499,16 +530,21 @@ PRD 5절에서 제출자가 고른 방식은 **(다) 강의 7장 방식과 8장 
 되돌렸을 때 전부 열린다. 공고 3.3절 4번이 보고서에 **「RLS 정책과 테이블 권한」을 확인한
 대화 화면**을 요구하는 것도 이 둘이 다른 층이기 때문이다.
 
+**다만 모든 권한이 두 겹인 것은 아니다.** `TRUNCATE` 는 테이블 단위 명령이라 **RLS 정책의
+적용 대상이 아니다.** 2026-12-05 조회에서 `anon`·`authenticated` 의 테이블 기본 권한에
+`D`(TRUNCATE)가 들어 있었으므로(5.2절), 이 권한에 대해서는 **GRANT 회수 1겹뿐**이다.
+`REFERENCES`·`TRIGGER`·`MAINTAIN` 도 같다. 그래서 5.2절의 `REVOKE` 를 「보험」으로 보지 않는다.
+
 ### 5.2 롤별 권한
 
 | 롤 | 누구 | `qz_*` 테이블 권한 | RLS 정책 | 결과 |
 |---|---|---|---|---|
 | `anon` | 비로그인 브라우저 (publishable 키) | **없음** (SELECT·INSERT·UPDATE·DELETE 모두 REVOKE) | 0개 | 아무것도 못 읽고 못 씀 |
 | `authenticated` | 로그인한 브라우저 (publishable 키 + 사용자 토큰) | **없음** (모두 REVOKE) | 0개 | 아무것도 못 읽고 못 씀 |
-| `service_role` | 서버만 (secret 키) | 전부 | RLS 우회 | 서버 코드가 판정한 것만 수행 |
+| `service_role` | 서버만 (secret 키) | **명시적 `GRANT` 로 받은 SELECT·INSERT·UPDATE·DELETE 만.** 기본으로는 받지 못한다 — 2026-12-05 조회에서 `postgres` 가 만든 표의 기본 권한은 `service_role` 에도 `Dxtm` 뿐이었다 | RLS 우회 (`rolbypassrls=true`. 실제 경로는 **미확인** → E1) | 서버 코드가 판정한 것만 수행 |
 
 ```sql
--- 모든 qz_ 테이블에 적용
+-- ── 1) RLS 를 켠다 ──────────────────────────────────────────────────────
 ALTER TABLE qz_profiles  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE qz_contests  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE qz_questions ENABLE ROW LEVEL SECURITY;
@@ -517,26 +553,51 @@ ALTER TABLE qz_responses ENABLE ROW LEVEL SECURITY;
 
 -- 정책은 단 하나도 만들지 않는다. RLS가 켜지고 정책이 없으면 기본은 "보이는 행 0개"다.
 
--- 그 위에 테이블 권한을 회수한다
+-- ── 2) anon·authenticated 의 테이블 권한을 회수한다 ─────────────────────
+--   〔2026-12-05 조회〕 public 스키마의 기본 권한은 테이블을 만든 롤에 따라 갈린다.
+--     postgres 가 만든 테이블       → anon=Dxtm, authenticated=Dxtm, service_role=Dxtm
+--     supabase_admin 가 만든 테이블 → 세 롤 모두 arwdDxtm (전부)
+--   D=TRUNCATE 가 섞여 있고 TRUNCATE 는 RLS 가 막지 못한다 → 이 REVOKE 가 유일한 방어다
 REVOKE ALL ON qz_profiles, qz_contests, qz_questions, qz_attempts, qz_responses
-  FROM anon, authenticated;
+  FROM PUBLIC, anon, authenticated;
+--   PUBLIC 은 보험이다. 2026-12-05 조회에서 테이블 기본 권한에 PUBLIC 항목은 없었다
 
--- 앞으로 만들 테이블에도 같은 기본값이 적용되게 한다
-ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+-- ── 3) service_role 에 테이블 권한을 명시적으로 준다 ────────────────────
+--   〔2026-12-05 조회〕 postgres 가 만든 테이블은 service_role 에도 Dxtm 만 준다.
+--   곧 SELECT·INSERT·UPDATE·DELETE 가 없어 서버가 아무것도 못 한다.
+--   service_role 의 BYPASSRLS 는 RLS 만 우회하고 테이블 권한을 대신하지 못한다.
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON qz_profiles, qz_contests, qz_questions, qz_attempts, qz_responses
+  TO service_role;
+--   TRUNCATE·REFERENCES·TRIGGER·MAINTAIN 은 주지 않는다. 서버가 쓸 일이 없다
+--   기본 키가 uuid 라 시퀀스가 없으므로 시퀀스 GRANT 는 필요 없다
 
--- 함수도 닫는다 (5.6.2절). Postgres는 함수 EXECUTE를 기본으로 PUBLIC 에 준다
-REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated;
+-- ── 4) 앞으로 만들 테이블의 기본값 (보험. 주의 1 을 함께 볼 것) ─────────
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated;
+  REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
 
--- 트리거 함수는 public 이 아닌 전용 스키마에 둔다 (PostgREST 에 노출하지 않는다)
+-- ── 5) 함수 EXECUTE 를 닫는다 (5.6.2절) ────────────────────────────────
+--   〔2026-12-05 조회〕 public 스키마에 함수가 하나 있었다 — public.rls_auto_enable().
+--   그 proacl 이 NULL, 곧 기본값이었다. 기본값의 뜻은 「PUBLIC 에게 EXECUTE」이고
+--   anon·authenticated 에 개별로 부여된 것이 아니다. 그래서 그 두 롤에서만 회수하면
+--   PUBLIC 경로가 남아 아무것도 막히지 않는다. public 스키마에는 PUBLIC 에게 USAGE 가
+--   있으므로(=U/pg_database_owner) 그 경로는 살아 있다. PUBLIC 을 반드시 함께 적는다.
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
+
+-- ── 6) 트리거 함수는 public 이 아닌 전용 스키마에 둔다 ──────────────────
+--      (PostgREST 에 노출하지 않는다)
 CREATE SCHEMA IF NOT EXISTS qz_internal;
-REVOKE ALL ON SCHEMA qz_internal FROM anon, authenticated;
+REVOKE ALL ON SCHEMA qz_internal FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA qz_internal FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA qz_internal
+  REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 --   〔확인할 것〕 트리거가 service_role 접속에서도 실행되려면 그 롤에 이 스키마의 USAGE 가
 --   필요할 수 있다. 막히면 아래를 더한다 (anon·authenticated 에는 주지 않는다)
 --     GRANT USAGE ON SCHEMA qz_internal TO service_role;
 
--- 테이블 소유자에게도 RLS 를 적용한다
+-- ── 7) 테이블 소유자에게도 RLS 를 적용한다 (맨 마지막에) ────────────────
 --   〔확인할 것〕 service_role 의 서버 접속이 막히지 않는지 먼저 확인한 뒤 적용 (5.6.2절)
 ALTER TABLE qz_profiles  FORCE ROW LEVEL SECURITY;
 ALTER TABLE qz_contests  FORCE ROW LEVEL SECURITY;
@@ -558,6 +619,16 @@ ALTER TABLE qz_responses FORCE ROW LEVEL SECURITY;
 2. `FORCE ROW LEVEL SECURITY`는 **맨 마지막에** 적용한다. 그 앞에 서버가 정상으로 읽고
    쓰는 것을 확인해야, 막혔을 때 원인이 이 한 줄임을 알 수 있다.
 3. 새 프로젝트를 쓰기로 했으므로(3.3절) 이 권한 변경이 다른 과제의 테이블에 닿지 않는다.
+4. **`TRUNCATE` 는 RLS 가 막지 못한다.** RLS는 행 단위 보안이고 `TRUNCATE` 는 테이블 단위
+   명령이라 정책의 적용 대상이 아니다. 2026-12-05 조회에서 `anon`·`authenticated` 의 테이블
+   기본 권한에 **`D`(TRUNCATE)가 들어 있었다.** 그러므로 이 권한에 대해서는 5.1절의 「2겹」이
+   성립하지 않고 **2) 단계의 `REVOKE` 가 유일한 방어다.** 표를 더할 때 `REVOKE` 를 빠뜨리면
+   RLS가 켜져 있어도 비로그인 브라우저가 표를 비울 수 있다.
+5. **`service_role` 에 테이블 권한을 주는 것을 빠뜨리면 앱이 전부 멈춘다.** `BYPASSRLS` 는
+   RLS만 우회하고 테이블 권한을 대신하지 못한다. 3) 단계를 2) 단계와 **같은 작업에서** 실행해,
+   회수만 하고 부여를 잊는 상태를 만들지 않는다.
+6. **표를 하나 더할 때마다 2)·3) 두 줄을 함께 적는다.** 회수 한 줄만 적으면 서버가 막히고,
+   부여 한 줄만 적으면 브라우저에 열린다.
 
 - 〔확인할 것〕 Supabase는 `public` 스키마의 테이블에 `anon`·`authenticated` 권한을 기본으로
   주므로, **위 REVOKE가 실제로 적용되었는지** Supabase MCP로 테이블 권한을 조회해 확인한다.
@@ -566,6 +637,42 @@ ALTER TABLE qz_responses FORCE ROW LEVEL SECURITY;
   내려오지 않는지 확인한다. (PRD 10절 1번)
 - 〔확인할 것〕 공고 3.3절 4번의 3번째 증거(「클로드에게 시켜 Supabase MCP로 접근 설정을
   바꾼 대화 화면」)는 이 RLS·권한 설정을 **실제로 적용하는 작업 자체**로 만든다.
+
+**2026-12-05 DB 조회로 확인한 것** (`SELECT`만 사용. 함수 호출·쓰기·DDL 없음):
+
+| 조회한 것 | 값 | 설계에 주는 뜻 |
+|---|---|---|
+| `pg_roles.rolbypassrls` | `service_role` **true**, `postgres` **true**, `supabase_read_only_user` **true**, `anon`·`authenticated` **false** | 5.8.3절 가정 1·2의 **카탈로그 근거**. 실제 API 경로는 여전히 미확인 |
+| `public` 스키마 ACL | `{pg_database_owner=UC, =U, postgres=U, anon=U, authenticated=U, service_role=U}` | 빈 이름 `=U`가 **PUBLIC 의 USAGE**다. PUBLIC 에 준 권한은 브라우저에서 닿는다 |
+| `pg_default_acl` (public, 테이블) | `postgres` 가 만들면 세 롤 모두 `Dxtm` / `supabase_admin` 가 만들면 세 롤 모두 `arwdDxtm` | 위 2)·3) 단계의 근거 |
+| `pg_proc.proacl` of `public.rls_auto_enable()` | **`NULL`**(기본값 = PUBLIC 에게 EXECUTE), 소유자 `postgres`, `SECURITY DEFINER`, `SET search_path TO 'pg_catalog'` | 위 5) 단계에 `PUBLIC` 을 넣어야 하는 근거 |
+| `pg_event_trigger` | `ensure_rls`(`ddl_command_end`, `CREATE TABLE`·`CREATE TABLE AS`·`SELECT INTO`, 소유자 `postgres`) 가 `rls_auto_enable()` 을 부른다. `pg_depend` 로 본 의존 관계는 **이 하나뿐** | 「새 테이블에 RLS 자동 켜기」가 **켜져 있다**. 우리 `ENABLE ROW LEVEL SECURITY` 와 같은 방향이라 충돌하지 않는다 |
+| `to_regprocedure('gen_random_uuid()')` | 해석됨. 제공자는 `pg_catalog`(코어)와 `extensions`(pgcrypto) 둘 | 4.2절의 `DEFAULT gen_random_uuid()` 를 **수식 없이** 쓸 수 있다 |
+| `current_user` (MCP 읽기 전용 접속) | `supabase_read_only_user`, `is_superuser=off`, `search_path = "$user", public`, Postgres **17.12** | 이 롤은 서버가 쓸 `service_role` 이 **아니다**. E1 을 대신할 수 없다 |
+
+**아직 확인하지 않은 것** — 「확인」으로 읽지 말 것:
+
+- `service_role` 이 **실제 PostgREST 경로에서** RLS를 우회하는지 (TEST-PLAN **E1**). `rolbypassrls`는
+  카탈로그 속성이고, secret 키 → JWT → `SET ROLE` 경로를 실행해 본 것은 아니다
+- `FORCE ROW LEVEL SECURITY` 를 켠 뒤에도 서버가 읽고 쓰는지 (**E11**)
+- 2단계에서 테이블을 **실제로 만드는 롤**이 `postgres` 인지 `supabase_admin` 인지. 둘의 기본
+  권한이 정반대라 2)·3) 단계의 전제가 갈린다 → **쓰기 모드로 바꾼 직후 `SELECT current_user`
+  를 한 번 더 찍어** 확인한다
+- 위 5)·6) 의 `REVOKE EXECUTE … FROM PUBLIC` 이 `ensure_rls` 의 발동을 깨지 않는지. Postgres는
+  트리거가 발동할 때 호출자의 EXECUTE 권한을 검사하지 않으므로 **깨지지 않을 것으로 예상**하지만,
+  확인한 것이 아니다 → 첫 테이블을 만든 뒤 그 테이블의 `rowsecurity` 가 자동으로 켜졌는지
+  본다 (TEST-PLAN **E2**·**E13**, 회수 뒤 재확인은 **E19**)
+- `/rest/v1/rpc/rls_auto_enable` 직접 호출이 실제로 실패하는지. 반환형이 `event_trigger` 이고
+  `pg_event_trigger_ddl_commands()` 는 이벤트 트리거 안에서만 허용되므로 **실패할 것으로
+  예상**하지만, **호출해 보지 않았다**(호출하지 않는다). 그 함수의 `proacl` 이 회수 뒤
+  어떻게 바뀌는지는 **E15-참**에서 기록만 한다 — Supabase가 만든 함수이므로 고치지 않는다
+- 위 5) 의 `REVOKE EXECUTE … FROM PUBLIC` 이 **PostgREST 자신이 쓰는 롤**
+  (`authenticator` 및 그것이 `SET ROLE` 하는 롤)의 내부 동작에 영향을 주는지. 회수 대상을
+  `PUBLIC, anon, authenticated` 로만 적었고 `authenticator`·`supabase_auth_admin` 등은 건드리지
+  않지만, `PUBLIC` 회수는 **모든 롤에 걸린 기본 권한을 걷어내는 것**이므로 영향이 없다고
+  단정할 수 없다 → **미확인**. 5) 를 적용한 직후 로그인·응시 흐름을 한 번 돌려 본다
+  (TEST-PLAN **E18** = 회수 직후 Auth 로그인, **E19** = 앱의 A1~A4 흐름). 어긋나면 임의로
+  되돌리지 않고 제출자에게 알린다
 
 ### 5.3 외부인이 봐야 하는 것도 RLS로 열지 않는다
 
@@ -672,7 +779,7 @@ RLS는 **테이블**에만 걸린다. Supabase가 브라우저에 열어 주는 
 
 | 입구 | 왜 위험한가 | 설계 |
 |---|---|---|
-| **`public` 스키마의 함수** (`/rest/v1/rpc/…`) | Postgres는 함수의 `EXECUTE`를 기본으로 `PUBLIC`에 준다. **4.5절의 트리거 함수도 `public`에 두면 브라우저가 RPC로 직접 부를 수 있다.** 트리거 함수가 검사만 하는 함수라도, 인수를 받는 함수를 노출하는 것은 그 자체가 입구다 | 트리거 함수를 **`public`이 아닌 전용 스키마 `qz_internal`에 둔다.** 그 스키마는 PostgREST에 노출하지 않는다. 더해서 `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated`와 `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated`를 건다 |
+| **`public` 스키마의 함수** (`/rest/v1/rpc/…`) | Postgres는 함수의 `EXECUTE`를 기본으로 `PUBLIC`에 준다. **4.5절의 트리거 함수도 `public`에 두면 브라우저가 RPC로 직접 부를 수 있다.** 트리거 함수가 검사만 하는 함수라도, 인수를 받는 함수를 노출하는 것은 그 자체가 입구다 | 트리거 함수를 **`public`이 아닌 전용 스키마 `qz_internal`에 둔다.** 그 스키마는 PostgREST에 노출하지 않는다. 더해서 `REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated`와 `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated`를 건다. **`PUBLIC` 을 빼면 안 된다** — 2026-12-05 조회에서 Supabase 자신이 만든 `public.rls_auto_enable()` 의 `proacl` 이 `NULL`(= PUBLIC 에게 EXECUTE)이었다(5.2절 근거 표) |
 | **뷰** | 뷰에는 RLS가 직접 걸리지 않는다. 뷰는 기본적으로 **뷰를 만든 사람의 권한**으로 돌아, 바탕 테이블의 RLS를 우회할 수 있다 | **뷰를 만들지 않는다.** 순위표도 서버가 조회문으로 읽는다(10.2절). 꼭 만들어야 하면 `WITH (security_invoker = true)`로 만들고 권한을 회수한다 |
 | **Supabase Auth API** (`/auth/v1/…`) | publishable 키만으로 **누구나 가입·로그인**할 수 있다. 공고 4.2절 1번이 「가입 확인 메일 없이 바로 로그인」을 요구하므로 더 쉬워진다 | **막을 수 없고, 막을 필요도 없다.** 가입한 사람은 `qz_profiles` 행이 없어 **역할이 없고**, 역할 없는 사용자는 개최·등록·승인·응시를 전혀 못 한다(6.1절). 공고 3.1.3항은 채점이 「채점용 계정 5개로만」 이루어진다고 적는다. 이 사실을 `README.md`에 한 줄 적는다 |
 | **Realtime / Storage** | 쓰지 않는데 열려 있으면 입구가 된다 | 쓰지 않는다. 새 프로젝트에서 Realtime 발행을 `qz_` 테이블에 켜지 않는다. 〔확인할 것〕 기본값이 꺼짐인지 확인 |
@@ -750,6 +857,10 @@ lib/server/guards.ts
 
 - 트리거 함수는 5.6.2절대로 `qz_internal` 스키마에 두고 `SECURITY INVOKER`로 둔다
   (`SECURITY DEFINER`는 필요 없고, 쓰면 그 자체가 권한 상승 경로가 된다).
+  함수마다 `SET search_path = pg_catalog, public` 을 함께 붙이고, 본문에서는 표를
+  `public.qz_…` 로 수식해 적는다(4.5절). 이는 Supabase 보안 어드바이저의
+  `function_search_path_mutable` 경고를 미리 막기 위한 것이고, **`SECURITY INVOKER` 결정은
+  바꾸지 않는다.**
 - 〔확인할 것〕 트리거를 **일부러 어기는 SQL을 직접 실행해** 거부되는지 확인한다. 트리거가
   「있다」와 「막는다」는 다르다. 이 확인 화면이 공고 3.3절 4번·5번의 증거가 된다.
 
@@ -796,7 +907,11 @@ lib/server/guards.ts
 | 짝 | 대조 결과 |
 |---|---|
 | RLS 전면 거부 ↔ 외부인 열람(2.1절) | 어긋나지 않는다. 외부인용 데이터는 RLS를 열지 않고 **서버가 열을 골라** 내려보낸다(5.3절). 공개 읽기 정책이 없어야 열이 새지 않는다 |
-| RLS 전면 거부 ↔ 테이블 권한 회수 | 같은 방향이다. 정책이 실수로 생겨도 GRANT가 없으면 막히고, GRANT가 되돌려져도 정책이 없으면 막힌다(5.1절) |
+| RLS 전면 거부 ↔ 테이블 권한 회수 | 같은 방향이다. 정책이 실수로 생겨도 `anon`·`authenticated`에게 GRANT가 없으면 막히고, GRANT가 되돌려져도 정책이 없으면 막힌다(5.1절). **단, 서버가 쓰는 `service_role`에는 표별 GRANT를 명시로 준다**(5.2절 3)단계) — 회수 대상은 브라우저 롤과 `PUBLIC`이고 `service_role`이 아니다 |
+| 함수 EXECUTE 회수(`PUBLIC` 포함) ↔ Supabase 이벤트 트리거 `ensure_rls` | 어긋나지 않을 것으로 본다. Postgres는 **이벤트 트리거가 발동할 때 호출자의 EXECUTE 권한을 검사하지 않는다.** 다만 **확인한 것이 아니다** → 5.2절 「아직 확인하지 않은 것」에 남겨 두었다 |
+| `search_path` 고정 ↔ `SECURITY INVOKER` | 서로 다른 축이다. `SECURITY INVOKER`는 **어느 롤의 권한으로 도는지**를, `search_path`는 **이름을 어느 스키마에서 찾는지**를 정한다. 고정해도 권한은 그대로 호출한 롤(서버는 `service_role`)의 것이므로 4.5절의 결정이 흔들리지 않는다 |
+| `search_path`에 `public` 포함 ↔ 이름 가로채기 | 2026-12-05 조회에서 `public` 스키마의 CREATE 권한은 `pg_database_owner`에만 있었고 `anon`·`authenticated`는 USAGE뿐이었다. 그래서 브라우저 롤이 `public`에 같은 이름의 객체를 심을 수 없다. 더해 함수 본문에서 표를 `public.qz_…`로 수식한다(4.5절) |
+| `TRUNCATE` 회수 ↔ 「두 겹」 설명 | **두 겹이 아니다.** `TRUNCATE`·`REFERENCES`·`TRIGGER`·`MAINTAIN`은 RLS 정책의 적용 대상이 아니라 `REVOKE` 한 겹뿐이다. 5.1절에 그 사실을 적어 「보험」이라는 표현과 어긋나지 않게 했다 |
 | 함수 EXECUTE 회수 ↔ 트리거 동작 | **같은 함수가 아니다.** 트리거 함수는 `public`이 아니라 `qz_internal`에 두고, `anon`·`authenticated`에게는 그 스키마의 권한을 주지 않는다. 트리거를 **부르는 것은 사용자가 아니라 DB**다 |
 | 트리거 ↔ 서버 가드 | 겹치지만 어긋나지 않는다. 가드는 **요청을 막고**, 트리거는 **가드가 빠졌을 때 쓰기를 막는다.** 가드가 통과시킨 정상 동작을 트리거가 막지 않는지는 ①에서 걸러 고쳤다 |
 | 트리거 T3 ↔ T5 (같은 테이블·같은 때) | 둘 다 거부이므로 결과가 같다. 실행 순서는 이름의 알파벳 순이라 때 검사(T3)가 먼저 오도록 이름을 붙인다(4.5절) |
@@ -814,7 +929,9 @@ lib/server/guards.ts
 | # | 가정 | 틀리면 무슨 일이 생기나 | 틀렸을 때의 대비 |
 |---|---|---|---|
 | 1 | **`service_role`(secret 키) 접속이 RLS를 우회한다** | RLS를 켜고 정책을 0개로 두면 **서버도 아무것도 읽고 쓸 수 없어 앱이 전부 멈춘다.** 설계의 토대다 | 우회하지 않으면 ① `service_role`용 정책을 명시적으로 쓰거나 ② 접속 방식을 바꾼다. 어느 쪽이든 **PRD 5절의 결정을 다시 제출자에게 물어야** 한다 |
+| 1-보강 | 〔2026-12-05 카탈로그 근거〕 `pg_roles` 조회에서 `service_role`의 `rolbypassrls`가 **true**였다(5.2절 근거 표). **그러나 이것은 롤 속성일 뿐, PostgREST가 secret 키 요청을 실제로 그 롤로 처리하는지는 확인하지 않았다.** 그래서 가정 1은 **여전히 미확인**이다 | — | TEST-PLAN **E1**로 실제 경로를 확인한다. 더해 테이블 권한은 BYPASSRLS가 대신하지 못하므로 `GRANT`가 반드시 필요하다(5.2절 3)단계) |
 | 2 | `FORCE ROW LEVEL SECURITY`가 `service_role` 접속을 막지 않는다 | 서버가 멈춘다 | **맨 마지막에 적용**하고, 막히면 적용하지 않는다. 그 사실을 이 문서에 적는다 (5.2절) |
+| 2-보강 | 〔2026-12-05 카탈로그 근거〕 Postgres에서 **BYPASSRLS 속성은 FORCE RLS보다 우선**하고, 조회에서 `service_role`·`postgres`·`supabase_read_only_user`가 모두 `rolbypassrls=true`였다. 그래서 FORCE RLS를 켠 뒤에도 SQL 편집기와 MCP 조회는 막히지 않을 것으로 본다. **확인한 것은 롤 속성뿐이고, FORCE RLS를 켠 상태를 실제로 때려 본 적은 없다 → 미확인** | — | TEST-PLAN **E11** |
 | 3 | 트리거가 `service_role` 접속에서도 실행된다(함수는 `SECURITY INVOKER`이므로 호출한 롤 권한으로 돈다 → 4.5절). 필요하면 `qz_internal`의 USAGE만 더하면 된다 | 트리거가 돌지 않아 DB 방어층이 사라진다 | `GRANT USAGE ON SCHEMA qz_internal TO service_role` (anon·authenticated에는 주지 않는다) |
 | 4 | `ALTER DEFAULT PRIVILEGES`가 Supabase의 기본 권한 부여를 덮는다 | 나중에 만든 표가 `anon`에게 열린다 | **기대하지 않는다.** 표마다 `REVOKE`를 손으로 적는 것이 본 방어다 (5.2절 주의 1) |
 | 5 | 생성 열에 `extract(epoch …)`·`floor`를 쓸 수 있다 | 걸린 시간·지각 열을 만들 수 없다 | 4.4절의 대안(서버 계산 + 트리거로 UPDATE 금지) |
@@ -822,6 +939,9 @@ lib/server/guards.ts
 | 7 | publishable 키로 테이블·RPC를 때리면 **빈 결과나 권한 오류**가 돌아온다 | 데이터가 샌다 | 5.2절 재적용. 이 확인이 허점 점검의 1번 항목이다 |
 
 가정 1~7은 `docs/TEST-PLAN.md`의 **RLS·권한 시험**과 **키 보호 시험**에 그대로 들어간다.
+
+「보강」 줄은 **새 가정이 아니라 위 가정에 붙인 근거 메모**다. 그러므로 **확인하지 않은
+가정의 개수는 그대로 7가지**이고, TEST-PLAN E군이 적은 「가정 7가지」와 어긋나지 않는다.
 
 ---
 
@@ -1678,3 +1798,4 @@ PRD 13.3의 P-계열에 더해, 이 설계가 필요로 하는 것:
 | 2판 | 2026-12-05 | 제출자 결정 4건을 반영하고 **RLS 무정책 설계를 재검토**. ① **3.3·3.4절** 새 Supabase 프로젝트로 결정하고 무료 활성 2개 한도·일시정지·DB 비밀번호 주의를 적음. ② **3.2·12.2~12.4절** AI 공급자를 OpenRouter로, 키는 `OPENROUTER_API_KEY` 서버 환경 변수에만, 모델은 `OPENROUTER_MODEL`로 **분리해 추후 결정**, 키·모델이 없을 때의 **안내(실패) 경로를 먼저 구현**하도록 12.3절을 새로 씀. ③ **11.1절** D1을 **A안**으로 확정하고 `contest-starts` 기본값을 서버 시각 + 10분으로, 남은 위험과 경계 측정 방법을 적음. ④ **5.6절 신설(재검토)** — RLS 정책을 더 써도 `service_role` 접속은 우회하므로 서버 코드 사고를 막지 못한다는 점을 밝히고, 보완 ① RLS 밖의 입구를 닫음(**`public` 함수 EXECUTE 회수**, 트리거 함수를 `qz_internal` 스키마로, 뷰 금지, `FORCE ROW LEVEL SECURITY`, Auth 가입 노출의 뜻), 보완 ② **가드 함수 구조**(`lib/server/guards.ts`로 로그인·역할·소유·때 확인을 거치지 않으면 DB 핸들을 얻지 못하게 함 + 경로별 가드 표), 보완 ③ 트리거를 필수로 올림. ⑤ **5.7절 신설** — `service_role` 키가 브라우저로 나가지 않는지 확인하는 10가지 점검. ⑥ **17.3절** P17~P20 추가. ⑦ **18절** 결정 기록으로 바꾸고 남은 결정 대기 **0건** |
 | 3판 | 2026-12-05 | **보안 설계 상호 모순 점검(5.8절 신설).** 문서 대조로 **모순 3건을 찾아 고침** — ① 트리거 T7을 「1 증가만」으로 쓰면 `leave_count`를 건드리지 않는 **제출 UPDATE가 막힌다** → 「그대로이거나 1 증가」로 고침, ② 「응시 시작에서 `role`을 보지 않는다」가 「역할 없는 사용자도 응시 가능」으로 읽혀 PRD FR-1.3과 어긋났다 → 「`role` **값**은 안 보지만 `qz_profiles` **행은 있어야 한다**」로 또렷이 하고 가드를 `requireProfile`로 바꿈(9.2·8.2·5.6.3절), ③ 5.6.2절이 뷰를 금지하는데 4.4절이 대안으로 뷰를 들었다 → 뷰 대안 삭제. **모순 없음을 확인한 짝 10가지**와 **확인하지 않은 가정 7가지**를 표로 적음(가정 1 = `service_role`이 RLS를 우회한다는 것으로, 설계 전체가 걸려 있어 M2의 첫 확인 항목). 그 밖에 5.2절에 `qz_internal`의 USAGE 주의와 `ALTER DEFAULT PRIVILEGES`에 기대지 않는다는 주의·적용 순서, 4.5절에 트리거 이름 순서 규칙, 5.5절에 `server/queries.ts`를 더함. **3.4절에 새 Supabase 프로젝트 생성 가능 여부를 확인하지 못했다는 사실**(대시보드 로그인 끊김, 일시정지 프로젝트는 깨우지 않음)을 적음 |
 | 4판 | 2026-12-05 | **제출자 결정 2건을 반영.** ① 근거의 출처 열 이름을 **`evidence_source`로 통일** — 4.1절 ER 다이어그램이 `evidence_src`로 줄여 적어 4.2절·PRD와 어긋났던 것을 고침. ② **트리거 함수를 `SECURITY INVOKER`로 결정**하고 4.5절에 까닭(`SECURITY DEFINER` + `FORCE ROW LEVEL SECURITY`면 T5의 `source_text` 조회가 0행이 되어 승인이 언제나 거부된다)과 **아직 확인하지 않았다는 사실**을 적음. 5.8.3절 가정 3에 그 의존 관계를 더함. 3.4절은 Supabase 프로젝트를 **실제로 만든 결과**로 갱신(이름 `fair-quiz-contest`, 리전 서울 `ap-northeast-2`, 참조값 `yigohfbgymwbystgukih`, 뭄바이 프로젝트는 없어졌다는 기록, 확인 못 한 항목 분리 — 커밋 `233c0e4`). **DB 설계·접근 제한·흐름은 그 밖에 바꾸지 않았다.** |
+| 5판 | 2026-12-05 | **2026-12-05 읽기 전용 DB 조회 결과를 반영(조회만 했고 SQL 변경·DDL·권한 변경은 하지 않았다).** ① 함수 `EXECUTE` 회수에 **`PUBLIC` 을 포함** — 조회에서 `public.rls_auto_enable()` 의 `proacl` 이 `NULL`(= PUBLIC 에게 EXECUTE)이어서 `anon`·`authenticated` 만 회수하면 권한이 남는다(5.2절 5)·6)단계). ② **`service_role` 에 표별 `GRANT SELECT, INSERT, UPDATE, DELETE` 를 명시** — 조회에서 `postgres` 가 만든 표의 기본 권한이 `service_role` 에도 `Dxtm` 뿐이었고, BYPASSRLS 는 테이블 권한을 대신하지 못한다(5.2절 3)단계, 주의 5, 5.2절 롤 표). ③ **`TRUNCATE`·`REFERENCES`·`TRIGGER`·`MAINTAIN` 은 RLS 정책의 적용 대상이 아니므로 `REVOKE` 1겹뿐**이라는 사실을 적음(5.1절, 5.2절 주의 4). ⑤ **T1~T8 함수에 `SET search_path = pg_catalog, public` 고정**과 본문 스키마 수식을 적음(4.5절, 5.6.4절) — 어드바이저의 `function_search_path_mutable` 경고 대비. **`SECURITY INVOKER` 결정은 바꾸지 않았다.** 더해 5.2절 끝에 **「조회로 확인한 것」 7가지와 「아직 확인하지 않은 것」 6가지**를 분리해 적고, 5.8.3절 가정 1·2 에 카탈로그 근거를 「보강」 줄로 붙였다(**가정 개수는 그대로 7가지**, 미확인 상태 유지). |
