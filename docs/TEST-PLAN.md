@@ -328,7 +328,7 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 | 함수 `EXECUTE` 회수에 **`PUBLIC` 포함** | 5.2절 5)·6)단계, 5.6.2절 | **E15**(회수 결과) · **E15-참** · **E18**(회귀) |
 | `service_role` 에 표별 **명시 `GRANT`** | 5.2절 3)단계, 주의 5 | **E14** |
 | **`TRUNCATE` 는 RLS로 막히지 않는다** | 5.1절, 5.2절 주의 4 | **E4**(`D` 권한이 남지 않았는지) |
-| T1~T8 함수의 **`search_path` 고정** | 4.5절, 5.6.4절 | **E16**(고정과 `SECURITY INVOKER` 유지) · **E17**(어드바이저) |
+| T1~T9 함수의 **`search_path` 고정** | 4.5절, 5.6.4절 | **E16**(고정과 `SECURITY INVOKER` 유지) · **E17**(어드바이저) |
 | 〔미확인〕 `PUBLIC` 회수가 PostgREST 내부 롤에 미치는 영향 | 5.2절 「아직 확인하지 않은 것」 | **E18**·**E19** |
 | T2에 ⓑ 조건 추가 — 시작 전 대회의 `starts_at`을 과거로 못 옮긴다 | 4.5절 T2 ⓑ와 그 아래 설명 | **E20** |
 | `qz_internal` 함수 `EXECUTE` 회수를 **함수 생성 뒤**로 떼어 냄(6-가/6-나) | 5.2절 6)단계, 주의 7 | **E10**·**E15** |
@@ -364,10 +364,10 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 | E11 | `FORCE ROW LEVEL SECURITY`를 켠 뒤에도 서버가 동작한다 | FORCE를 **맨 마지막에** 적용하고 E1을 다시 돌린다 | 서버가 여전히 읽고 쓴다. 막히면 **적용하지 않고 그 사실을 DESIGN에 적는다** | 적용 전·후 명령과 출력 | ☐ 미실행 |
 | E12 | `qz_` 테이블에 Realtime 발행이 꺼져 있다 | MCP로 발행 설정을 조회 | `qz_` 테이블이 발행 목록에 **없다** | MCP 출력 | ☐ 미실행 |
 | E13 | 표를 새로 만들면 권한이 닫힌 채로 생기는지 **+ 회수 뒤에도 DDL이 되는지** | 시험용 표 하나를 만들고 ① `$PUB`으로 읽어 보고, ② 그 표의 권한과 RLS를 조회한다 — `SELECT relname, relacl, relrowsecurity FROM pg_class WHERE relname = '<시험용 표>';` 끝나면 지운다(그 표에는 트리거가 없어 지울 수 있다) | ⑴ **`CREATE TABLE` 자체가 성공해야 한다.** 7절에서 `public` 함수의 PUBLIC EXECUTE를 회수한 뒤이므로, 이것이 `ensure_rls` 이벤트 트리거가 아직 도는지 보는 **유일한 시험**이다(DESIGN 5.2절 주의 7). 실패하면 **이 프로젝트의 모든 DDL이 막힌 것**이니 임의로 되돌리지 않고 제출자에게 알린다. ⑵ `$PUB`으로 읽히지 않는다. ⑶ **`relacl`에 `anon`·`authenticated`·`PUBLIC`(`=` 로 시작하는 항목)이 없어야** 기본 권한 회수(6-3)가 걸린 것이다 — 읽히지 않는다는 것만으로는 `relrowsecurity` 가 켜져서인지 권한이 없어서인지 **가릴 수 없다.** 남아 있으면 **표마다 `REVOKE`를 손으로 적어야 한다는 뜻**(DESIGN 5.2절 주의 1) | 명령과 응답 원문 + `relacl`·`relrowsecurity` 조회 출력 | ☐ 미실행 |
-| E14 | **`service_role`에 표별 SELECT·INSERT·UPDATE·DELETE가 들어가 있다** | `SELECT has_table_privilege('service_role','public.'||t,p) FROM unnest(array['qz_profiles','qz_contests','qz_questions','qz_attempts','qz_responses']) t, unnest(array['SELECT','INSERT','UPDATE','DELETE']) p` | **20칸 모두 `true`.** 하나라도 `false`면 그 표에서 앱이 멈춘다. `BYPASSRLS`는 RLS만 우회하고 테이블 권한을 대신하지 못한다 (DESIGN 5.2절 3)단계·주의 5, 5.8.3절 가정 1-보강) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
+| E14 | **`service_role`에 표별 SELECT·INSERT·UPDATE·DELETE가 들어가 있다** | `SELECT has_table_privilege('service_role','public.'\|\|t,p) FROM unnest(array['qz_profiles','qz_contests','qz_questions','qz_attempts','qz_responses']) t, unnest(array['SELECT','INSERT','UPDATE','DELETE']) p` | **20칸 모두 `true`.** 하나라도 `false`면 그 표에서 앱이 멈춘다. `BYPASSRLS`는 RLS만 우회하고 테이블 권한을 대신하지 못한다 (DESIGN 5.2절 3)단계·주의 5, 5.8.3절 가정 1-보강) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
 | E15 | **함수 EXECUTE에 `PUBLIC` 항목이 남아 있지 않다** | 두 가지를 **함께** 본다. ① **회수를 실행한 그 출력** — `REVOKE EXECUTE … FROM PUBLIC, anon, authenticated` 를 돌릴 때 `WARNING: no privileges could be revoked for "…"` 가 나오는지 **경고까지 읽어 원문으로 남긴다**(DESIGN 5.2절 주의 8). ② `SELECT n.nspname, p.proname, p.proowner::regrole, p.proacl FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','qz_internal') ORDER BY 1, 2` | ⑴ **①의 경고가 0건이어야 한다.** 경고가 있으면 `REVOKE` 는 성공으로 끝났어도 **그 함수의 EXECUTE는 회수되지 않았고**, 소유자가 `postgres` 가 아니라는 뜻이다(E23 ㄹ 조회와 맞춰 본다). 경고를 보고도 「막았다」로 적으면 사실과 다른 보고가 된다(공고 3.2절 8번). ⑵ `public`·`qz_internal` 의 어느 함수에도 `proacl` 이 **`NULL`이 아니고**(= 기본값 아님), `=X/` 로 시작하는 `PUBLIC` 항목도 **없다.** `anon`·`authenticated` 항목도 없다 (DESIGN 5.2절 5)·6)단계, 5.6.2절). **`NULL` 이 남아 있으면 회수가 걸리지 않은 것이다** | 회수 명령의 출력 원문(**경고 포함**) + 조회 출력 원문 | ☐ 미실행 |
 | E15-참 | 〔참고〕 Supabase 자신의 `public.rls_auto_enable()` | 2026-12-05 조회에서 그 함수의 `proacl` 이 `NULL`(= PUBLIC에게 EXECUTE)이었다. 5)단계의 `REVOKE … FROM PUBLIC` 이 이 함수에도 걸린다 | 회수 뒤 `proacl` 이 `NULL`이 아니게 된다. **다만 이 함수는 Supabase가 만든 것이므로 임의로 지우거나 고치지 않는다.** E17과 함께 본다 | 조회 출력 원문 | ☐ 미실행 |
-| E16 | **T1~T8 함수의 `search_path`가 고정되고 `SECURITY INVOKER`가 그대로다** | `SELECT proname, proconfig, prosecdef FROM pg_proc WHERE pronamespace='qz_internal'::regnamespace ORDER BY proname` | 8개 모두 `proconfig` 에 `search_path=pg_catalog, public` 이 **있고**, `prosecdef` 가 **`false`**(= `SECURITY INVOKER`)다. `true`가 하나라도 있으면 설계와 어긋나므로 **임의로 바꾸지 않고 제출자에게 알린다** (DESIGN 4.5절, 5.6.4절) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
+| E16 | **T1~T9 함수의 `search_path`가 고정되고 `SECURITY INVOKER`가 그대로다** 〔범위를 T9까지로 바로잡음 2026-12-07〕 | `SELECT proname, proconfig, prosecdef FROM pg_proc WHERE pronamespace='qz_internal'::regnamespace ORDER BY proname` | **9개** 모두 `proconfig` 에 `search_path=pg_catalog, public` 이 **있고**, `prosecdef` 가 **`false`**(= `SECURITY INVOKER`)다. `true`가 하나라도 있으면 설계와 어긋나므로 **임의로 바꾸지 않고 제출자에게 알린다** (DESIGN 4.5절, 5.6.4절) | MCP 대화 화면(조회 출력 원문) | ☐ 미실행 |
 | E17 | **보안 어드바이저에 우리 함수로 인한 경고가 없다** | Supabase MCP `get_advisors`(security, performance 각각) | `qz_internal.t1_…`~`t8_…` 에 대한 `function_search_path_mutable` 경고가 **0건**. 다른 경고가 남으면 **그 원문을 그대로 적고 무엇인지 설명한다.** 2026-12-05 조회에서는 `public.rls_auto_enable()` 에 대한 경고 2건(lint 0028·0029)이 이미 있었다 — 그것이 어떻게 바뀌었는지도 함께 적는다 (DESIGN 4.5절) | MCP 대화 화면(어드바이저 출력 원문) | ☐ 미실행 |
 | E18 | **회귀 ①** `PUBLIC`의 함수 EXECUTE를 회수한 **직후** Auth 로그인이 된다 | 5)단계를 적용한 바로 다음에 `POST /auth/v1/token?grant_type=password` 를 `$PUB`으로 보낸다(채점용 계정 1개) | 액세스 토큰이 돌아온다. `PUBLIC` 회수는 **모든 롤에 걸린 기본 권한을 걷어내는 것**이라 PostgREST·Auth 내부 롤에 영향이 없다고 단정할 수 없다 → DESIGN 5.2절 「아직 확인하지 않은 것」 마지막 항목이 이 시험이다. **막히면 임의로 되돌리지 않고 제출자에게 알린다** | 명령과 응답 원문(토큰 값은 가린다) | ☐ 미실행 |
 | E19 | **회귀 ②** 회수 뒤 응시 흐름이 그대로 된다 | 앱이 생긴 뒤(M6) **A1~A4를 다시 한 바퀴** 밟는다 — 로그인 → 개최 → 문항 승인 → 응시 → 제출 → 내 답안 | 네 시험이 모두 전과 같이 된다. `ensure_rls` 이벤트 트리거도 깨지지 않아 새 표의 `rowsecurity` 가 켜진 채로 생긴다(E13과 함께 본다) | A1~A4의 캡처를 **회수 뒤 날짜로** 다시 찍는다(`build-sha` 포함) | ☐ 미실행 |
@@ -399,9 +399,9 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | F5 | 서버가 보낸 HTML에 키가 없다 | 화면 7개의 HTML 원문을 받아 키 값을 찾는다 | 0건 | 명령과 출력 원문 | ☐ 미실행 |
 | F6 | 오류 응답에 환경 변수가 없다 | 일부러 오류를 내고(없는 id, 잘못된 본문) 응답 본문을 본다 | 스택·SQL·테이블 이름·설정값이 없다. 「막힘」과 짧은 설명만 | 응답 원문 | ☐ 미실행 |
 | F7 | 저장소와 **커밋 기록**에 키가 없다 | `git log -p -S '<키 조각>'` | 0건 | 명령과 출력 원문 | ☐ 미실행 |
-| F8 | `.env*`가 추적되지 않는다 | `git ls-files | grep -i env` 와 `.gitignore` 확인 | `.env.example`만 있고 `.env`는 없다 | 명령과 출력 원문 | ☐ 미실행 |
+| F8 | `.env*`가 추적되지 않는다 | `git ls-files \| grep -i env` 와 `.gitignore` 확인 | `.env.example`만 있고 `.env`는 없다 | 명령과 출력 원문 | ☐ 미실행 |
 | F9 | Vercel 환경 변수의 범위와 민감 표시 | 대시보드에서 확인 | 필요한 범위에만 있고 민감 값으로 표시됨 | 캡처(값은 가린다) | ☐ 미실행 |
-| F10 | 대화 기록이 저장소에 없다 | `git ls-files | grep -i session-export` | 0건 | 명령과 출력 원문 | ☐ 미실행 |
+| F10 | 대화 기록이 저장소에 없다 | `git ls-files \| grep -i session-export` | 0건 | 명령과 출력 원문 | ☐ 미실행 |
 
 - **키 값을 이 문서나 커밋 메시지에 적지 않는다.** 시험할 때만 셸 변수로 쓰고, 증거
   캡처에서는 가린다.
@@ -418,11 +418,16 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | # | 요구하는 화면 | 실행 방법 | 예상 결과 | 증거 | 상태 |
 |---|---|---|---|---|---|
 | G1 | **Playwright MCP로 배포 앱의 기능을 시험한** 대화 화면 | Playwright MCP로 `$APP`을 열어 A1~A6을 자동으로 밟는다(로그인 → 개최 → 자료 → 문항 → 승인 → 응시 → 제출 → 내 답안 → 순위표 → 로그아웃 뒤 순위표) | 각 단계가 표지로 찾아지고 끝까지 진행된다 | **그 대화 화면 캡처** + 세션 이름·시각 | ☐ 미실행 |
-| G2 | **Supabase MCP로 테이블과 접근 설정(RLS 정책·테이블 권한)을 확인한** 대화 화면 | Supabase MCP로 E2·E3·E4·E8·E10·E12와 **E14·E15·E16·E17**을 조회 | 테이블 5개, RLS 켜짐, 정책 0건, `PUBLIC`·`anon`·`authenticated` 권한 0건, **`service_role` 4권한 있음**, 함수 EXECUTE에 `PUBLIC` 없음, T1~T8의 `search_path` 고정 | **그 대화 화면 캡처** + 세션 이름·시각 | ☐ 미실행 |
+| G2 | **Supabase MCP로 테이블과 접근 설정(RLS 정책·테이블 권한)을 확인한** 대화 화면 | Supabase MCP로 E2·E3·E4·E8·E10·E12와 **E14·E15·E16·E17**을 조회 | 테이블 5개, RLS 켜짐, 정책 0건, `PUBLIC`·`anon`·`authenticated` 권한 0건, **`service_role` 4권한 있음**, 함수 EXECUTE에 `PUBLIC` 없음, T1~T9의 `search_path` 고정 | **그 대화 화면 캡처** + 세션 이름·시각 | ☐ 미실행 |
 | G3 | 클로드에게 시켜 **Supabase MCP로 그 접근 설정을 바꾼** 대화 화면 | M2에서 RLS 켜기·`REVOKE`·함수 EXECUTE 회수를 **적용하는 작업 자체** | 적용되고, G2로 결과가 확인된다 | **그 대화 화면 캡처** + 세션 이름·시각 | ☐ 미실행 |
 
-- **G1~G3은 MCP가 연결되어 있어야 한다**(S4·S5). 2026-12-05 현재 이 세션에 두 MCP 도구가
-  없다. 연결하지 않으면 이 3가지를 만들 수 없고 보고서에서 그만큼 잃는다.
+- **G1~G3은 MCP가 연결되어 있어야 한다**(S4·S5). **2026-12-07 현재: Supabase MCP 는
+  연결되어 있고(읽기 전용), Playwright MCP 는 없다**(S5, PLAN P5b). 〔C8 바로잡음 — 1판~7판은
+  「두 MCP 도구가 없다」고 적었다〕 연결하지 않으면 G1 을 만들 수 없고 보고서에서 그만큼 잃는다.
+- **G3 은 현재 구성으로는 만들 수 없다.** 이 세션의 Supabase MCP 는 접속 주소에
+  `read_only=true` 가 들어 있고 도구에 `apply_migration` 이 없어 **쓰기가 되지 않는다.**
+  적용 작업과 G3 증거를 떼어 내는 절차는 `docs/PLAN.md` **6.1절**에 적었다 — 채택 여부는
+  제출자가 정한다. 쓰지 않기로 하면 **대체 증거를 만들지 않고** 못 한 까닭을 보고서에 적는다.
 - G3은 **작업과 증거가 같은 것**이다. M2를 돌릴 때 캡처를 남기지 않으면 다시 만들 수 없다
   (이미 적용된 설정을 또 적용할 수는 없다). **M2 시작 전에 캡처 준비를 한다.**
 
@@ -539,3 +544,4 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | 5판 | 2026-12-05 | **DESIGN 8판(정적 검토 D1·D4 반영)에 맞추어 시험 2건을 더했다.** ① **E24** — T6이 `question_order`·`choice_order` 변경을 거부하는지, 그리고 **두 열을 건드리지 않는 정상 UPDATE(`leave_count` +1)는 성공하는지** 함께 본다(막으면 T7·T2ⓑ류 함정이 된다). 제출 UPDATE가 그대로 되는지는 **E19**가 본다. ② **E25** — `choices` 원소에 NULL이 든 INSERT가 CHECK에 거부되고, 정상 배열은 성공하는지 본다. 6절 머리의 짝 표에 D1·D4 줄과 **D2·D3을 넣지 않았다는 줄**을 더하고, 10절 실행 순서 `2-가`에 E24·E25를 넣었다. **D2·D3(제출 뒤 답안 INSERT 금지, 답안-대회 일치)에는 시험을 만들지 않았다** — DESIGN 10.1절 3-a가 `submitted_at`을 먼저 쓰고 3-b가 답안을 INSERT하므로 그 트리거는 정상 제출을 전부 막는다. 3-a·3-b 순서를 바꾸는 결정이 먼저다. **기존 E1~E23의 번호와 내용은 바꾸지 않았다. E군 25건 → 27건, 합계 151건 → 153건. 신규 2건은 `☐ 미실행`이고 기존 151건의 상태도 그대로다** |
 | 6판 | 2026-12-05 | **DESIGN 9판(제출을 함수 하나로 바꿔 원자성·동시성을 해결)에 맞추어 시험 6건을 더했다.** **E26** 정상 제출이 RPC 한 번으로 되고 답안·제출 시각이 함께 생기는지, 그리고 사용자 정의 SQLSTATE가 `error.code` 로 그대로 오는지. **E27** 동시 제출 2건 중 1건만 접수되고 다른 하나가 `QZ001` 인지(함수 ①의 `FOR UPDATE` 가 듣는지). **E28** 제출한 뒤 답안 INSERT가 T9에 거부되는지. **E29** 부분 실패가 **전부 되돌아가고**(답안 0건·`submitted_at` NULL) 재시도가 되는지 — `QZ004`(다른 대회 문항)와 `QZ003`(중복 문항) 두 경우. **E30** 제출 RPC의 `EXECUTE` 가 `service_role` 에만 있고 `prosecdef`=false·`search_path` 고정인지 — **1부 멈춤 목록에 넣었다**(부여를 빠뜨리면 제출이 전부 실패한다). **E31** `$PUB` 과 로그인 토큰으로 `/rest/v1/rpc/qz_submit_attempt` 를 부르면 권한 오류인지(404가 아니라 권한 오류여야 맞다). 6절 머리의 짝 표에 9판 변경 4줄을 더하고, 10절 실행 순서 `2-나`에 E30·E31, 6번에 E26~E29를 넣었다. **기존 E1~E25의 번호와 내용은 바꾸지 않았다. E군 27건 → 33건, 합계 153건 → 159건. 신규 6건은 `☐ 미실행`이고 기존 153건의 상태도 그대로다** |
 | 7판 | 2026-12-05 | **E21~E23 을 실제로 돌린 결과를 반영했다. 시험을 더하지 않았고 상태도 하나도 바꾸지 않았다 — 159건 전부 `☐ 미실행` 그대로다.** ① **E22 ① 의 예상 결과를 실제 사용 경로만 판정하도록 고쳤다** — 조회에서 `extract(text,timestamp with time zone)`·`date_part(text,timestamp with time zone)` 이 **`s`(stable)** 였다. 생성 열은 뺄셈으로 `interval` 을 먼저 만들어 그 overload 를 쓰지 않으므로 **무관**하고, 실제 경로 다섯(`timestamptz_mi` → `extract(text,interval)` → `floor(numeric)` → `int4(numeric)` → `numeric_gt`)만 `i` 여야 한다. 그 다섯을 직접 보는 **①-보강 조회**를 더했다. 옛 문구를 그대로 쓰면 **E1-대와 같은 오진**이 난다. ② **E22 ② 의 실행 자리를 못 박았다** — **1부 SQL 을 붙여 넣을 그 창에서 1부를 돌리기 바로 전에** 돌리고, **MCP 읽기 전용 조회의 출력을 ② 의 통과로 기록하지 않는다**(그 접속의 `current_user` 는 `supabase_read_only_user` 다). ③ **1절 주의에 BYPASSRLS 주의를 더했다** — `supabase_read_only_user` 의 `rolbypassrls` 가 **`true`** 이므로 그 창에서 행이 보이거나 안 보이는 것으로 **RLS 를 판정할 수 없다.** RLS 자체를 보는 시험(E1·E9·E11 등)은 secret 키 또는 `$PUB` 으로 PostgREST 를 직접 때려 판정하고, MCP 조회는 카탈로그를 읽는 시험(E4·E13·E14·E15·E16·E21·E23·E30 등)의 증거로만 쓴다. **E21·E23 은 예상 결과를 만족했으나 증거를 어디에 남길지는 제출자가 정할 일이라 상태를 `☐ 미실행` 으로 두었다. 시험 번호·개수(159건)·군별 집계는 바꾸지 않았다** |
+| 8판 | 2026-12-07 | **시험을 더하지 않았고 159건의 상태도 모두 `☐ 미실행` 그대로다.** 문서 안의 모순 2건만 고쳤다. ① 10절 G군 주의의 「2026-12-05 현재 두 MCP 도구가 없다」를 실제 상태(Supabase MCP 연결됨·Playwright MCP 없음)로 바로잡고, **G3 는 읽기 전용 MCP 로 만들 수 없다**는 것과 `docs/PLAN.md` 6.1절 제3안을 가리키게 했다(C8). ② **E16** 의 범위가 `T1~T8`·「8개 모두」로 남아 있어 **T9 의 `search_path` 고정과 `SECURITY INVOKER` 유지가 확인되지 않았다.** `T1~T9`·「9개 모두」로 바로잡았다. 요구 대응표와 G2 예상 결과도 같이 고쳤다. ③ **표가 깨지던 칸 3곳**(E14 의 `\|\|`, F8·F10 의 `\|`)의 파이프를 이스케이프했다 — 깃허브에서 그 칸이 쪼개져 시험 방법이 잘못 보였다. 시험 내용과 상태는 그대로다 |
