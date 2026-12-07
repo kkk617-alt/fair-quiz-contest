@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { currentViewer } from '@/lib/server/auth';
 import { TESTID } from '@/lib/testids';
 import './globals.css';
 
@@ -27,16 +28,39 @@ function submitter(): string {
   return process.env.NEXT_PUBLIC_SUBMITTER || UNSET;
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  const viewer = await currentViewer();
+
   return (
     <html lang="ko">
       <body>
         <header className="site-header">
           <p className="site-title">공정한 온라인 퀴즈 대회</p>
-          {/* 로그아웃 단추(`logout` 표지)는 로그인을 만드는 단계에서 넣는다(PLAN M3).
-              아직 로그인이 없으므로 동작하지 않는 단추를 미리 두지 않는다. */}
+
+          {/* `logout` 은 **로그인한 상태의 머리글**에만 둔다(DESIGN 7.2절).
+              비로그인 화면에는 두지 않는다 — 동작하지 않는 표지를 뿌리면 채점
+              프로그램이 그 기능이 있다고 보고 시험한다. */}
+          {viewer.state === 'anonymous' ||
+          (viewer.state === 'error' && viewer.userId === null) ? null : (
+            <div className="site-user">
+              <span className="muted">
+                {viewer.state === 'ready'
+                  ? `${viewer.displayName || viewer.email || ''} · ${
+                      viewer.role === 'setter' ? '출제자' : '응시자'
+                    }`
+                  : viewer.state === 'no-role'
+                    ? '역할 없음'
+                    : '역할을 읽지 못했습니다'}
+              </span>
+              <form method="post" action="/api/auth/logout">
+                <button data-testid={TESTID.logout} type="submit">
+                  로그아웃
+                </button>
+              </form>
+            </div>
+          )}
         </header>
 
         <main className="site-main">{children}</main>

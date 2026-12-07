@@ -93,3 +93,69 @@ td {
   padding: 0.35rem 0.6rem;
   text-align: left;
 }
+
+/* ── 로그인·안내 (PLAN M3) ───────────────────────────────── */
+
+.site-user {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  max-width: 32rem;
+}
+
+.card h2 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+.card label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.9rem;
+}
+
+.card input {
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+button {
+  font: inherit;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* 실패를 알리는 글. 색만으로 알리지 않고 글로도 적는다. */
+.error {
+  border: 1px solid #c0392b;
+  border-radius: 0.25rem;
+  padding: 0.5rem 0.65rem;
+  margin: 0 0 0.75rem;
+}
