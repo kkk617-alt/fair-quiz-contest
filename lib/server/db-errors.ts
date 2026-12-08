@@ -1,0 +1,27 @@
+import 'server-only';
+
+import type { ResultCode } from '@/lib/result-codes';
+
+/**
+ * DB 가 돌려준 오류 글을 `result` 코드로 옮긴다.
+ *
+ * 서버 코드가 먼저 같은 것을 보므로 트리거가 막는 일은 **원래 없어야 한다.** 그래도
+ * 막혔다면 ⓐ 서버 판정과 트리거 판정이 어긋났거나 ⓑ 그 사이에 때가 바뀐 것이다. 둘을
+ * 뭉쳐 「근거 문장이 없다」로 적으면 **틀린 원인을 가리키는 증거 화면**이 된다
+ * (공고 3.3절 5번). 그래서 트리거가 글 앞에 적어 둔 번호로 가른다.
+ *
+ * 어느 것도 아니면 `errored` 다 — 규칙이 막은 것이 아니므로 「막힘」으로 적지 않는다
+ * (공고 2.6.6항).
+ */
+export function dbErrorCode(message: string): ResultCode {
+  // T5 조건② 안에는 **규칙이 아닌 것**도 하나 있다 — 트리거가 대회 자료를 읽지 못한 경우다
+  // (권한·RLS 사고). 그것을 「근거 문장이 없다」로 적으면 원인을 잘못 가리킨다.
+  if (message.includes('대회 자료를 읽을 수 없다')) return 'errored';
+  if (message.includes('T5 조건①')) return 'blocked-approve-criterion';
+  if (message.includes('T5 조건②')) return 'blocked-approve-evidence-missing';
+  if (message.includes('T5 조건③')) return 'blocked-approve-evidence-source';
+  if (message.includes('T5 조건④')) return 'blocked-approve-choices';
+  // T2·T3 는 때를 막는다 — 요청을 받은 뒤 시작 시각이 지난 경우가 여기로 온다.
+  if (message.includes('T2:') || message.includes('T3:')) return 'blocked-started';
+  return 'errored';
+}

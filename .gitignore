@@ -33,3 +33,6 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 단위 시험이 내보내는 자바스크립트 (tsconfig.unit.json)
+.unit/

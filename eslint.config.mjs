@@ -4,7 +4,9 @@ import nextTypescript from 'eslint-config-next/typescript';
 
 const config = [
   {
-    ignores: ['.next/**', 'out/**', 'build/**', 'coverage/**', 'node_modules/**'],
+    // '.unit/**' 은 tsconfig.unit.json 이 단위 시험용으로 내보내는 자바스크립트다
+    // (.gitignore 에 있다). 손으로 쓴 코드가 아니므로 린트 대상이 아니다.
+    ignores: ['.next/**', 'out/**', 'build/**', 'coverage/**', 'node_modules/**', '.unit/**'],
   },
   ...coreWebVitals,
   ...nextTypescript,
@@ -38,6 +40,15 @@ const config = [
           ],
         },
       ],
+    },
+  },
+  {
+    // 단위 시험 실행기는 CommonJS 다 (tests/unit.cjs). `require()` 를 써야 `.unit/` 의
+    // 내보낸 모듈을 부를 수 있고, `server-only` 를 빈 모듈로 바꿔 끼울 수 있다.
+    // 앱 코드가 아니므로 app/** 의 가드 규칙과는 무관하다.
+    files: ['tests/**/*.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
     },
   },
 ];

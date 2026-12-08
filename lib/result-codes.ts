@@ -20,6 +20,29 @@ export const RESULT_TEXT = {
   'blocked-length': '막힘: 대회 길이는 6분 이상 24시간 이하여야 합니다',
   'blocked-input': '막힘: 대회 이름과 시작·종료 시각을 올바르게 넣어 주세요',
 
+  'source-saved': '자료를 저장했습니다',
+  'question-saved': '문항을 초안으로 저장했습니다',
+  'question-approved': '문항을 승인했습니다',
+
+  // 소유와 때 (공고 2.2절 1번·3번). 남의 대회와 없는 대회에 **같은 글**을 쓴다 —
+  // 응답 차이로 남의 자원이 있는지 알아내지 못하게 한다(DESIGN 8.2절 공통 규칙).
+  'blocked-not-owner': '막힘: 자기 대회의 자료와 문항만 넣을 수 있습니다',
+  'blocked-started': '막힘: 시작 시각이 지난 대회는 고칠 수 없습니다',
+  'blocked-question-input': '막힘: 본문과 선택지 4개, 정답 번호(1~4)를 올바르게 넣어 주세요',
+  'blocked-source-input': '막힘: 자료를 글로 넣어 주세요',
+  'blocked-already-approved': '막힘: 이미 승인한 문항입니다',
+  'blocked-source-breaks-approved':
+    '막힘: 이미 승인한 문항의 근거 문장이 새 자료 안에 없습니다. 근거가 든 자료로 저장해 주세요',
+
+  // 승인 차단 4조건 (공고 2.5절 3번). 트리거 T5 의 네 가지와 하나씩 짝이 맞는다.
+  'blocked-approve-criterion':
+    '막힘: 최상급 표현이 든 문항은 판단 기준이 있어야 승인할 수 있습니다',
+  'blocked-approve-evidence-empty': '막힘: 근거 문장이 비어 있으면 승인할 수 없습니다',
+  'blocked-approve-evidence-missing':
+    '막힘: 근거 문장이 대회 자료 안에 그대로 들어 있어야 합니다',
+  'blocked-approve-evidence-source': '막힘: 근거의 출처가 비어 있으면 승인할 수 없습니다',
+  'blocked-approve-choices': '막힘: 선택지 4개가 서로 달라야 승인할 수 있습니다',
+
   // 서버 사정. 예약된 낱말로 시작하지 않는다.
   errored: '처리하지 못했습니다 — 잠시 뒤 다시 시도해 주세요',
 } as const;

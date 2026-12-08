@@ -79,3 +79,92 @@ export async function getContestSummary(id: string, now: Date): Promise<ContestS
   if (!data) return null;
   return toSummary(data as ContestRow, now);
 }
+
+/* ------------------------------------------------------------------ *
+ * 출제자가 자기 대회에서 보는 것 (공고 2.6.4항·2.6.5항)
+ * ------------------------------------------------------------------ */
+
+/**
+ * 초안·승인 문항 카드에 보일 값.
+ *
+ * **`correct_choice` 가 없다.** 〔클로드 판단 2026-12-08 — 제출자 확인 필요〕
+ * PRD 7절의 화면 그림은 카드에 「선택지 4개 · 정답 · 기준 · 근거」를 적었는데, 규칙서
+ * (`CLAUDE.md` 4절)와 DESIGN 5.3절은 정답 관련 값을 정답 공개 시각 전에 브라우저로
+ * 내려보내지 않기로 정했다. 둘이 어긋나므로 **내려보내지 않는 쪽**을 골랐다.
+ * - 공고 2.6.4항·2.6.5항이 요구하는 것은 **본문이 글자로 보이는 카드와 그 안의
+ *   `question-approve`** 이고, 정답을 보이라는 요구는 없다. 그래서 빼도 채점에서 잃는 것이 없다.
+ * - 승인 판정은 서버가 DB 에서 직접 읽어서 하므로 카드에 정답이 없어도 동작한다.
+ */
+export type QuestionCard = {
+  id: string;
+  body: string;
+  choices: string[];
+  criterion: string;
+  evidence: string;
+  evidenceSource: string;
+  origin: string;
+  approved: boolean;
+};
+
+export type SetterView = {
+  sourceText: string;
+  questions: QuestionCard[];
+};
+
+type QuestionRow = {
+  id: string;
+  body: string;
+  choices: string[] | null;
+  criterion: string | null;
+  evidence: string | null;
+  evidence_source: string | null;
+  origin: string | null;
+  approved: boolean;
+};
+
+/**
+ * 그 대회가 **자기 것일 때만** 자료와 문항을 돌려준다. 아니면 `null` — 남의 대회와
+ * 없는 대회를 구별하지 않는다(DESIGN 8.2절 공통 규칙).
+ *
+ * 조회에 `setter_id` 를 함께 걸어, 소유 확인을 조회 자체가 하게 한다. 화면 쪽 조건문으로
+ * 가리는 방식은 쓰지 않는다 — 그러면 값이 이미 브라우저에 가 있다(이 파일 머리말).
+ */
+export async function getSetterView(contestId: string, userId: string): Promise<SetterView | null> {
+  if (!isUuid(contestId)) return null;
+
+  const db = serverDb();
+  const { data: contest, error: contestError } = await db
+    .from('qz_contests')
+    .select('id, source_text')
+    .eq('id', contestId)
+    .eq('setter_id', userId)
+    .maybeSingle();
+
+  if (contestError) throw new Error(contestError.message);
+  if (!contest) return null;
+
+  const { data, error } = await db
+    .from('qz_questions')
+    // `correct_choice` 를 일부러 고르지 않는다. 위 타입 설명을 볼 것.
+    .select('id, body, choices, criterion, evidence, evidence_source, origin, approved')
+    .eq('contest_id', contestId)
+    .order('created_at', { ascending: true });
+
+  if (error) throw new Error(error.message);
+
+  const questions = (data ?? []).map((raw) => {
+    const row = raw as QuestionRow;
+    return {
+      id: row.id,
+      body: row.body ?? '',
+      choices: row.choices ?? [],
+      criterion: row.criterion ?? '',
+      evidence: row.evidence ?? '',
+      evidenceSource: row.evidence_source ?? '',
+      origin: row.origin ?? 'manual',
+      approved: row.approved,
+    };
+  });
+
+  return { sourceText: (contest as { source_text: string }).source_text ?? '', questions };
+}

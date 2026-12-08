@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { formText } from '@/lib/server/form';
 import { requireRole } from '@/lib/server/guards';
 import {
   isContestLengthOk,
@@ -38,9 +39,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return back(request, 'blocked-input');
     }
 
-    const title = String(form.get('title') ?? '').trim();
-    const starts = parseKoreanDateTime(String(form.get('starts_at') ?? ''));
-    const ends = parseKoreanDateTime(String(form.get('ends_at') ?? ''));
+    // 글이 아닌 값(파일 등)은 받지 않는다 — `String(File)` 은 "[object File]" 이 된다.
+    const titleRaw = formText(form, 'title');
+    const startsRaw = formText(form, 'starts_at');
+    const endsRaw = formText(form, 'ends_at');
+    if (titleRaw === null || startsRaw === null || endsRaw === null) {
+      return back(request, 'blocked-input');
+    }
+
+    const title = titleRaw.trim();
+    const starts = parseKoreanDateTime(startsRaw);
+    const ends = parseKoreanDateTime(endsRaw);
 
     if (!title || !starts || !ends) return back(request, 'blocked-input');
 

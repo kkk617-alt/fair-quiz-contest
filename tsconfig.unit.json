@@ -1,0 +1,16 @@
+{
+  "//": "단위 시험(TEST-PLAN H군)을 위한 설정. `lib/**` 의 순수 함수만 CommonJS 로 내보내 node 가 부를 수 있게 한다. 앱 빌드와 타입 검사는 tsconfig.json 을 쓰고 이 파일을 보지 않는다.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": ".unit",
+    "incremental": false,
+    "jsx": "react-jsx",
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["lib/**/*.ts"],
+  "exclude": ["node_modules"]
+}

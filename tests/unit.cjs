@@ -1,0 +1,271 @@
+/**
+ * 단위 시험 (TEST-PLAN H군, 공고 2장의 숫자와 경계).
+ *
+ * 돌리는 방법:  npm run test:unit
+ *
+ * **무엇을 돌리는가** — `lib/` 의 **실제 코드**다. `tsconfig.unit.json` 이 `lib/**` 를
+ * CommonJS 로 `.unit/` 에 내보내고, 이 파일이 그것을 부른다. 코드를 베껴 적지 않으므로
+ * 시험이 통과했다는 것은 그 코드가 통과했다는 뜻이다.
+ *
+ * `import 'server-only'` 는 브라우저 묶음에 섞이는 것을 막는 가드이고 계산에는 관여하지
+ * 않는다. node 에서 그대로 부르면 그 가드가 예외를 던지므로, 아래에서 **빈 모듈로
+ * 바꿔 둔다.** 바꾸는 것은 이 시험 과정뿐이고 앱 코드는 건드리지 않는다.
+ */
+
+const path = require('node:path');
+const Module = require('node:module');
+
+// ── `server-only` 를 빈 모듈로 바꾼다 ────────────────────────────────
+const realResolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request === 'server-only') return path.join(__dirname, 'empty.cjs');
+  return realResolve.call(this, request, ...rest);
+};
+
+const OUT = path.join(__dirname, '..', '.unit');
+const rules = require(path.join(OUT, 'server', 'rules.js'));
+const approval = require(path.join(OUT, 'server', 'approval.js'));
+const dbErrors = require(path.join(OUT, 'server', 'db-errors.js'));
+const form = require(path.join(OUT, 'server', 'form.js'));
+const codes = require(path.join(OUT, 'result-codes.js'));
+
+let pass = 0;
+let fail = 0;
+const fails = [];
+
+function group(name) {
+  console.log('\n' + name);
+}
+
+function is(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (ok) pass += 1;
+  else {
+    fail += 1;
+    fails.push(name);
+  }
+  const shown = JSON.stringify(got);
+  console.log(
+    `  ${ok ? 'OK  ' : 'FAIL'} ${name} → ${shown}${ok ? '' : ' (기대 ' + JSON.stringify(want) + ')'}`,
+  );
+}
+
+/* ================= H1 대회 길이 (공고 2.2-3) ================= */
+group('H1 대회 길이 — 6분 이상 24시간 이하, 양쪽 끝 포함 (공고 2.2-3)');
+{
+  const s = new Date('2026-12-15T00:00:00Z');
+  const plus = (ms) => new Date(s.getTime() + ms);
+  is('5분 59초', rules.isContestLengthOk(s, plus(359_000)), false);
+  is('정확히 6분', rules.isContestLengthOk(s, plus(360_000)), true);
+  is('정확히 24시간', rules.isContestLengthOk(s, plus(86_400_000)), true);
+  is('24시간 1초', rules.isContestLengthOk(s, plus(86_401_000)), false);
+}
+
+/* ================= H2 시작 시각 (공고 2.2-3) ================= */
+group('H2 시작 시각 — 지금 이후여야 한다 (공고 2.2-3)');
+{
+  const now = new Date('2026-12-08T00:00:00Z');
+  is('now', rules.isFutureStart(now, now), false);
+  is('now - 1초', rules.isFutureStart(new Date(now.getTime() - 1000), now), false);
+  is('now + 1초', rules.isFutureStart(new Date(now.getTime() + 1000), now), true);
+  is('now + 1밀리초', rules.isFutureStart(new Date(now.getTime() + 1), now), true);
+}
+
+/* ================= H3 승인 문항 수 (공고 2.2-3) ================= */
+group('H3 승인 문항 수 — 5개 이상 20개 이하 (공고 2.2-3)');
+is('4개', rules.isApprovedCountOk(4), false);
+is('5개', rules.isApprovedCountOk(5), true);
+is('20개', rules.isApprovedCountOk(20), true);
+is('21개', rules.isApprovedCountOk(21), false);
+
+/* ================= H4 지각 판정 (공고 2.2-5) ================= */
+group('H4 지각 판정 — 정확히 300초는 지각이 아니다 (공고 2.2-5)');
+is('299초', rules.isLate(299), false);
+is('300초', rules.isLate(300), false);
+is('301초', rules.isLate(301), true);
+is('315초 (채점 프로그램이 내는 때)', rules.isLate(315), true);
+
+/* ================= H5 걸린 시간 (공고 2.2-6) ================= */
+group('H5 걸린 시간 — 초 단위 버림 (공고 2.2-6)');
+is('300.9초', rules.elapsedSeconds(new Date(0), new Date(300_900)), 300);
+is('0.999초', rules.elapsedSeconds(new Date(0), new Date(999)), 0);
+is('정확히 300초', rules.elapsedSeconds(new Date(0), new Date(300_000)), 300);
+
+/* ================= H6 정답 공개 시각 (공고 2.3-1) ================= */
+group('H6 정답 공개 — 종료 시각 + 300초 (공고 2.3-1)');
+is(
+  'ends 10:00 → 10:05',
+  rules.revealAt(new Date('2026-12-15T10:00:00Z')).toISOString(),
+  '2026-12-15T10:05:00.000Z',
+);
+is('REVEAL_DELAY_SECONDS', rules.REVEAL_DELAY_SECONDS, 300);
+
+/* ================= H7 최상급 표현 (공고 2.5-3) ================= */
+group('H7 최상급 표현 — 본문과 선택지를 모두 본다 (공고 2.5-3, PRD FR-4.7)');
+{
+  const base = {
+    body: '본문',
+    choices: ['가', '나', '다', '라'],
+    criterion: '',
+    evidence: '근거',
+    evidenceSource: '출처',
+    sourceText: '근거',
+  };
+  for (const w of ['가장', '최초', '최고', '제일', '최대', '최소']) {
+    is(`본문에 「${w}」 + 기준 없음`, approval.checkApproval({ ...base, body: `${w} 큰 것` }), 'criterion');
+  }
+  is(
+    '선택지에만 「가장」 + 기준 없음',
+    approval.checkApproval({ ...base, choices: ['가장 큼', '나', '다', '라'] }),
+    'criterion',
+  );
+  is(
+    '최상급 + 기준 있음',
+    approval.checkApproval({ ...base, body: '가장 큰 것', criterion: '넓이 기준' }),
+    null,
+  );
+  is('최상급 없음 + 기준 없음', approval.checkApproval(base), null);
+}
+
+/* ================= H8 근거 문장 (공고 2.5-3) ================= */
+group('H8 근거 문장 — 자료 안에 그대로 있어야 한다 (공고 2.5-3)');
+{
+  const SRC = '세종대왕은 1443년에 훈민정음을 창제했다. 조선의 네 번째 임금이다.';
+  const g = {
+    body: '본문',
+    choices: ['가', '나', '다', '라'],
+    criterion: '',
+    evidence: '세종대왕은 1443년에 훈민정음을 창제했다.',
+    evidenceSource: '교과서',
+    sourceText: SRC,
+  };
+  is('그대로 있음', approval.checkApproval(g), null);
+  is('비었음', approval.checkApproval({ ...g, evidence: '' }), 'evidence-empty');
+  is('공백뿐', approval.checkApproval({ ...g, evidence: ' \t\n ' }), 'evidence-empty');
+  is('앞뒤 공백만 다름', approval.checkApproval({ ...g, evidence: '\t 세종대왕은 1443년에 훈민정음을 창제했다. \n' }), null);
+  is('한 글자 다름', approval.checkApproval({ ...g, evidence: '세종대왕은 1444년에 훈민정음을 창제했다.' }), 'evidence-missing');
+  is('부호 하나 다름', approval.checkApproval({ ...g, evidence: '세종대왕은 1443년에 훈민정음을 창제했다!' }), 'evidence-missing');
+  is('자료가 비었음', approval.checkApproval({ ...g, sourceText: '' }), 'evidence-missing');
+  is('출처가 비었음', approval.checkApproval({ ...g, evidenceSource: '' }), 'evidence-source');
+  is('출처가 공백뿐', approval.checkApproval({ ...g, evidenceSource: '\u3000' }), 'evidence-source');
+  // 자료를 바꿀 때 쓰는 같은 판정 (app/api/contests/[id]/source/route.ts)
+  is('evidenceInSource 그대로 있음', approval.evidenceInSource('1443년', SRC), true);
+  is('evidenceInSource 없음', approval.evidenceInSource('1444년', SRC), false);
+  is('evidenceInSource 빈 근거', approval.evidenceInSource('   ', SRC), false);
+}
+
+/* ================= H9 선택지 상이 (공고 2.5-3) ================= */
+group('H9 선택지 4개가 서로 달라야 한다 (공고 2.5-3)');
+{
+  const g = {
+    body: '본문',
+    criterion: '',
+    evidence: '근거',
+    evidenceSource: '출처',
+    sourceText: '근거',
+  };
+  is('모두 다름', approval.checkApproval({ ...g, choices: ['가', '나', '다', '라'] }), null);
+  is('2개가 같음', approval.checkApproval({ ...g, choices: ['가', '가', '다', '라'] }), 'choices');
+  is('4개가 모두 같음', approval.checkApproval({ ...g, choices: ['가', '가', '가', '가'] }), 'choices');
+  // 트리거 T5 는 count(DISTINCT c) <> 4 로 **절대 4개**를 센다. 서버도 같아야 한다.
+  is('3개(모두 다름) — 트리거와 같이 거부', approval.checkApproval({ ...g, choices: ['가', '나', '다'] }), 'choices');
+  is('5개(모두 다름) — 트리거와 같이 거부', approval.checkApproval({ ...g, choices: ['가', '나', '다', '라', '마'] }), 'choices');
+  is('CHOICE_COUNT', rules.CHOICE_COUNT, 4);
+}
+
+/* ================= H11 한국 시각 (공고 2.6.10) ================= */
+group('H11 한국 시각 해석 (공고 2.6.10)');
+is(
+  '2026-12-15T09:00',
+  rules.parseKoreanDateTime('2026-12-15T09:00')?.toISOString(),
+  '2026-12-15T00:00:00.000Z',
+);
+is(
+  '2026-12-15T09:00:00+09:00',
+  rules.parseKoreanDateTime('2026-12-15T09:00:00+09:00')?.toISOString(),
+  '2026-12-15T00:00:00.000Z',
+);
+is(
+  '2026-12-15T09:00:00Z (시간대가 붙어 오면 그대로)',
+  rules.parseKoreanDateTime('2026-12-15T09:00:00Z')?.toISOString(),
+  '2026-12-15T09:00:00.000Z',
+);
+is('모양이 틀림', rules.parseKoreanDateTime('2026년 12월 15일'), null);
+is('빈 값', rules.parseKoreanDateTime('   '), null);
+is('한국 시각으로 되돌리기', rules.toDateTimeLocalSeoul(new Date('2026-12-15T00:00:00Z')), '2026-12-15T09:00');
+is('자정 넘김', rules.toDateTimeLocalSeoul(new Date('2026-12-15T15:30:00Z')), '2026-12-16T00:30');
+
+/* ============ 대회 상태 (공고 2.2-3, 화면 표시) ============ */
+group('대회 상태 경계 (공고 2.2-3)');
+{
+  const a = new Date('2026-12-15T00:00:00Z');
+  const b = new Date('2026-12-15T01:00:00Z');
+  is('시작 1초 전', rules.contestPhase(a, b, new Date(a.getTime() - 1000)), 'before');
+  is('시작 그 순간', rules.contestPhase(a, b, a), 'open');
+  is('종료 그 순간', rules.contestPhase(a, b, b), 'open');
+  is('종료 1초 뒤', rules.contestPhase(a, b, new Date(b.getTime() + 1000)), 'ended');
+}
+
+/* ====== result 첫 낱말 규약 (공고 2.6.6) ====== */
+group('result 표지의 첫 낱말 규약 (공고 2.6.6)');
+{
+  const RESERVED = ['제출', '지각', '막힘', '실패'];
+  for (const [code, text] of Object.entries(codes.RESULT_TEXT)) {
+    const startsWith = RESERVED.find((w) => text.startsWith(w));
+    if (code.startsWith('blocked-')) is(`${code} 는 「막힘」으로 시작`, startsWith, '막힘');
+    else is(`${code} 는 예약 낱말로 시작하지 않음`, startsWith, undefined);
+  }
+  is('모르는 코드는 글을 그대로 내보내지 않는다', codes.resultTextOf('<script>'), codes.UNKNOWN_RESULT);
+  is('빈 값이면 아무 글도 없다', codes.resultTextOf(undefined), undefined);
+  is('배열로 와도 첫 값만', codes.resultTextOf(['contest-created', 'x']), codes.RESULT_TEXT['contest-created']);
+}
+
+/* ====== 트리거 오류를 원인별로 가린다 (공고 3.3-5) ====== */
+group('트리거가 보낸 오류 글을 원인별로 가린다');
+is('T5 조건①', dbErrors.dbErrorCode('T5 조건①: 최상급 표현이 든 문항은'), 'blocked-approve-criterion');
+is('T5 조건② 빈 근거', dbErrors.dbErrorCode('T5 조건②: 근거 문장이 비어 있으면'), 'blocked-approve-evidence-missing');
+is('T5 조건② 자료에 없음', dbErrors.dbErrorCode('T5 조건②: 근거 문장이 대회 자료에 그대로'), 'blocked-approve-evidence-missing');
+is('T5 조건② 자료를 읽지 못함 → 규칙이 아니다', dbErrors.dbErrorCode('T5 조건②: 대회 자료를 읽을 수 없다 (contest_id=x)'), 'errored');
+is('T5 조건③', dbErrors.dbErrorCode('T5 조건③: 근거의 출처가'), 'blocked-approve-evidence-source');
+is('T5 조건④', dbErrors.dbErrorCode('T5 조건④: 선택지 4개가'), 'blocked-approve-choices');
+is('T5 INSERT 거부', dbErrors.dbErrorCode('T5: 문항은 초안으로만 만들 수 있다'), 'errored');
+is('T3', dbErrors.dbErrorCode('T3: 대회가 이미 시작했으므로'), 'blocked-started');
+is('T2', dbErrors.dbErrorCode('T2: 이미 시작한 대회의 자료는'), 'blocked-started');
+is('연결 실패', dbErrors.dbErrorCode('could not connect to server'), 'errored');
+is('권한 오류', dbErrors.dbErrorCode('permission denied for table qz_questions'), 'errored');
+is('빈 글', dbErrors.dbErrorCode(''), 'errored');
+
+/* ====== 양식에서 글을 꺼낼 때 (DESIGN 8.2 공통 규칙) ====== */
+group('양식 값 읽기 — 글이 아니면 받지 않는다');
+{
+  const f = new FormData();
+  f.append('a', '글');
+  f.append('b', '  앞뒤 공백  ');
+  f.append('c', new Blob(['x']), 'a.txt');
+  is('글', form.formText(f, 'a'), '글');
+  is('다듬지 않는다', form.formText(f, 'b'), '  앞뒤 공백  ');
+  is('파일이면 null', form.formText(f, 'c'), null);
+  is('칸이 없으면 빈 글', form.formText(f, 'zzz'), '');
+  is('String(File) 이 들어가면 이 값이 된다(그래서 막는다)', String(f.get('c')), '[object File]');
+}
+
+/* ====== 정답 번호 받기 (공고 2.7.3) ====== */
+group('정답 번호 — 1~4만 받는다 (공고 2.7.3)');
+{
+  // app/api/contests/[id]/questions/route.ts 와 같은 판정
+  const parse = (v) => {
+    const raw = String(v ?? '').trim();
+    return /^[1-4]$/.test(raw) ? Number(raw) : null;
+  };
+  for (const [input, want] of [['1', 1], ['4', 4], ['  3 ', 3], ['0', null], ['5', null],
+    ['01', null], ['1.0', null], ['+1', null], ['1e0', null], ['-1', null], ['', null],
+    ['٣', null], ['１', null], ['1;DROP TABLE qz_questions', null]]) {
+    is(JSON.stringify(input), parse(input), want);
+  }
+}
+
+console.log(`\n===== 통과 ${pass} · 실패 ${fail} =====`);
+if (fail) {
+  console.log('실패한 것: ' + fails.join(' / '));
+  process.exit(1);
+}

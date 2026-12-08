@@ -4,6 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { currentViewer, type Role } from './auth';
 import { serverDb } from './db';
+import { isUuid } from './queries';
+import type { ResultCode } from '@/lib/result-codes';
 
 /**
  * 가드 (DESIGN 5.6.3절).
@@ -37,15 +39,60 @@ export class GuardError extends Error {
   /** 화면의 `result` 표지에 그대로 쓸 수 있는 글. 「막힘」 또는 「실패」로 시작한다. */
   readonly resultText: string;
 
-  constructor(resultText: string, readonly status: number = 403) {
+  /**
+   * 쿼리로 넘길 짧은 코드. 경로 처리기가 303 으로 되돌릴 때 `?result=<code>` 에 쓴다.
+   * 글을 쿼리에 실어 보내지 않는 까닭은 `lib/result-codes.ts` 머리말에 적었다.
+   */
+  readonly code?: ResultCode;
+
+  /**
+   * 되돌아가도 되는 대회 아이디.
+   *
+   * **소유 확인을 통과한 뒤에** 막힌 경우에만 채운다(예: 자기 대회인데 시작 시각이 지났다).
+   * 남의 대회·없는 대회로 막힌 예외는 이 값을 비워 둔다 — 그 아이디가 쓸 만한 것인지를
+   * 되돌아가는 주소로 흘리지 않기 위해서다(DESIGN 8.2절 공통 규칙).
+   */
+  readonly returnTo?: string;
+
+  constructor(
+    resultText: string,
+    readonly status: number = 403,
+    code?: ResultCode,
+    returnTo?: string,
+  ) {
     super(resultText);
     this.name = 'GuardError';
     this.resultText = resultText;
+    this.code = code;
+    this.returnTo = returnTo;
   }
 }
 
 export function blocked(detail: string, status = 403): GuardError {
   return new GuardError(`${BLOCKED}: ${detail}`, status);
+}
+
+/** `blocked()` 와 같지만 되돌릴 때 쓸 코드를 함께 담는다. */
+/**
+ * 소유·존재로 막을 때 쓰는 **단 하나의 글**.
+ *
+ * 대회든 문항이든, 없는 것이든 남의 것이든 **모두 이 글**이다. 글귀가 갈리면 그 자원이
+ * 있는지 없는지를 응답 본문으로 알아낼 수 있다(DESIGN 8.2절 공통 규칙).
+ */
+export const NOT_OWNER = '자기 대회가 아니다';
+
+export function blockedAs(code: ResultCode, detail: string, status = 403): GuardError {
+  return new GuardError(`${BLOCKED}: ${detail}`, status, code);
+}
+
+/** 되돌아가도 되는 대회 아이디. 없으면 `null` — 그때는 주소를 만들지 않는다. */
+export function returnToOf(cause: unknown): string | null {
+  return cause instanceof GuardError && cause.returnTo ? cause.returnTo : null;
+}
+
+/** 예외에서 되돌릴 코드를 꺼낸다. 코드가 없는 예외는 `fallback` 으로 답한다. */
+export function codeOf(cause: unknown, fallback: ResultCode = 'errored'): ResultCode {
+  return cause instanceof GuardError && cause.code ? cause.code : fallback;
 }
 
 /** AI 초안 실패에만 쓴다 (공고 2.6.6항·2.6.4항). */
@@ -114,4 +161,129 @@ export async function requireRole(role: Role): Promise<ProfileContext> {
   const context = await requireProfile();
   if (context.role !== role) throw blocked('역할이 맞지 않다');
   return context;
+}
+
+/* ------------------------------------------------------------------ *
+ * 대회 소유와 때 (공고 2.2절 1번·3번, DESIGN 8.2절)
+ * ------------------------------------------------------------------ */
+
+/** 자료·문항을 고칠 수 있는 상태의 대회. 가드를 통과한 뒤에만 만들어진다. */
+export type EditableContest = UserContext & {
+  contestId: string;
+  /** 승인 조건 ②가 근거 문장을 찾는 자료. */
+  sourceText: string;
+};
+
+/**
+ * **그 대회의 출제자 본인이고, 아직 시작 시각이 지나지 않았는가** (공고 2.2절 1번·3번).
+ *
+ * - 남의 대회와 **없는 대회를 구별해 답하지 않는다.** 둘 다 같은 「막힘」이다
+ *   (DESIGN 8.2절 공통 규칙). 그래서 조회에 `setter_id` 를 함께 걸어, 없는 것인지
+ *   남의 것인지 서버 코드 자신도 구별하지 않는다.
+ * - 시작 시각이 지나면 **출제자도** 문항·정답·시각을 고칠 수 없다(공고 2.2절 3번,
+ *   PRD FR-4.8). 경계는 `now < starts_at` 이다 — 시작 시각 그 순간은 이미 늦다.
+ * - 판정은 **서버 시각**으로 한다(공고 2.2절 5번). 트리거 T2·T3 가 DB 에서 한 번 더 막는다.
+ */
+export async function requireEditableContest(contestId: string): Promise<EditableContest> {
+  const viewer = await currentViewer();
+
+  if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
+  if (viewer.state === 'anonymous') throw blockedAs('blocked-login', '로그인이 필요하다', 401);
+
+  // 역할이 없는 계정은 `qz_profiles` 행이 없고, 대회의 `setter_id` 는 그 표를 가리킨다.
+  // 그러므로 그런 계정이 대회를 가질 수 없다. 아래 조회와 같은 글로 답한다.
+  if (viewer.state === 'no-role') throw blockedAs('blocked-not-owner', NOT_OWNER);
+
+  if (!isUuid(contestId)) throw blockedAs('blocked-not-owner', NOT_OWNER);
+
+  const db = serverDb();
+  const { data, error } = await db
+    .from('qz_contests')
+    .select('id, starts_at, source_text')
+    .eq('id', contestId)
+    .eq('setter_id', viewer.userId)
+    .maybeSingle();
+
+  if (error) throw errored('잠시 뒤 다시 시도해 주세요');
+  if (!data) throw blockedAs('blocked-not-owner', NOT_OWNER);
+
+  const row = data as { id: string; starts_at: string; source_text: string };
+  if (new Date().getTime() >= new Date(row.starts_at).getTime()) {
+    // 소유는 확인됐다. 그래서 이 예외만 되돌아갈 대회 아이디를 담는다.
+    throw new GuardError(
+      `${BLOCKED}: 시작 시각이 지난 대회는 고칠 수 없다`,
+      403,
+      'blocked-started',
+      row.id,
+    );
+  }
+
+  return {
+    userId: viewer.userId,
+    db,
+    contestId: row.id,
+    sourceText: row.source_text ?? '',
+  };
+}
+
+/** 승인·수정 대상 문항. `correct_choice` 는 **고르지 않는다** — 승인 판정에 쓰지 않는다. */
+export type EditableQuestion = EditableContest & {
+  questionId: string;
+  body: string;
+  choices: string[];
+  criterion: string;
+  evidence: string;
+  evidenceSource: string;
+  approved: boolean;
+};
+
+/**
+ * 문항 하나를 **그 문항이 속한 대회의 소유·때 확인을 거쳐** 가져온다.
+ *
+ * 문항 아이디만으로 오는 요청(`POST /api/questions/[id]/approve`)이 남의 대회 문항을
+ * 건드리지 못하게, 문항 → 대회 → 소유 순서로 확인한다. 중간에 어긋나면 모두 같은 글이다.
+ */
+export async function requireEditableQuestion(questionId: string): Promise<EditableQuestion> {
+  // **로그인을 먼저 본다.** 아래 조회는 소유를 확인하기 전의 읽기이므로, 주체가 없는
+  // 요청으로 그 읽기를 일으킬 수 있게 두지 않는다. 비로그인 요청은 DB 까지 가지 않는다.
+  const viewer = await currentViewer();
+  if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
+  if (viewer.state === 'anonymous') throw blockedAs('blocked-login', '로그인이 필요하다', 401);
+
+  if (!isUuid(questionId)) throw blockedAs('blocked-not-owner', NOT_OWNER);
+
+  // 소유 확인은 아래 `requireEditableContest` 가 한다. 이 조회가 돌려준 값은
+  // **그 확인을 통과한 뒤에만** 쓰이고, 통과하지 못하면 호출한 쪽으로 나가지 않는다.
+  const { data, error } = await serverDb()
+    .from('qz_questions')
+    .select('id, contest_id, body, choices, criterion, evidence, evidence_source, approved')
+    .eq('id', questionId)
+    .maybeSingle();
+
+  if (error) throw errored('잠시 뒤 다시 시도해 주세요');
+  if (!data) throw blockedAs('blocked-not-owner', NOT_OWNER);
+
+  const row = data as {
+    id: string;
+    contest_id: string;
+    body: string;
+    choices: string[];
+    criterion: string;
+    evidence: string;
+    evidence_source: string;
+    approved: boolean;
+  };
+
+  const contest = await requireEditableContest(row.contest_id);
+
+  return {
+    ...contest,
+    questionId: row.id,
+    body: row.body ?? '',
+    choices: row.choices ?? [],
+    criterion: row.criterion ?? '',
+    evidence: row.evidence ?? '',
+    evidenceSource: row.evidence_source ?? '',
+    approved: row.approved,
+  };
 }

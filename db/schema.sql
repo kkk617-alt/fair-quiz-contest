@@ -383,12 +383,45 @@ CREATE OR REPLACE FUNCTION qz_internal.t5_question_approval_guard()
   SET search_path = pg_catalog, public
 AS $$
 DECLARE
+  -- 「비어 있다」를 판단할 때 떼어 낼 공백 문자 〔2026-12-08 추가, 서버와 일치시킴〕.
+  --   인수 하나짜리 btrim(x) 은 **빈칸 한 종류만** 뗀다. 그래서 탭 하나뿐인 criterion 이
+  --   트리거에서는 「비어 있지 않다」로 통과하는데, 서버 코드(lib/server/approval.ts)의
+  --   자바스크립트 .trim() 은 탭·줄바꿈까지 떼어 「비어 있다」로 막았다. 두 겹의 판정이
+  --   갈리면 서버가 막은 것을 DB 가 받치지 못하거나(조건①③), 서버가 통과시킨 것을
+  --   DB 가 막아 **원인을 알 수 없는 거부**가 된다(조건②).
+  --   그래서 자바스크립트 String.prototype.trim() 이 떼는 문자 집합을 chr() 로 그대로 적는다
+  --   (WhiteSpace + LineTerminator). → DESIGN 4.5절, TEST-PLAN E33
+  c_trim constant text :=
+    ' '
+    || chr(9) || chr(10) || chr(11) || chr(12) || chr(13)        -- TAB LF VT FF CR
+    || chr(160) || chr(5760)                                     -- NBSP, OGHAM SPACE
+    || chr(8192) || chr(8193) || chr(8194) || chr(8195)           -- U+2000~U+2003
+    || chr(8196) || chr(8197) || chr(8198) || chr(8199)           -- U+2004~U+2007
+    || chr(8200) || chr(8201) || chr(8202)                        -- U+2008~U+200A
+    || chr(8232) || chr(8233)                                     -- LINE/PARAGRAPH SEP
+    || chr(8239) || chr(8287) || chr(12288) || chr(65279);        -- NNBSP MMSP IDSP BOM
   v_source_text text;
   v_haystack    text;
   v_evidence    text;
   v_distinct    integer;
 BEGIN
-  -- false → true 로 바뀌는 순간에만 검사한다. 그 밖의 UPDATE 는 통과.
+  -- INSERT 로 승인된 문항을 **바로 만드는 길을 막는다** 〔2026-12-08 추가〕.
+  --   공고 2.2절 2번은 「손으로 넣은 문항이든 AI가 만든 문항이든 모두 초안으로 시작하고,
+  --   승인 과정을 거쳐야 함」이라고 적는다. 이 트리거가 BEFORE UPDATE 에만 걸려 있던
+  --   동안에는 INSERT … approved = true 가 어느 겹의 검사도 받지 않았다. 서버 코드는
+  --   늘 approved = false 를 넣지만(app/api/contests/[id]/questions/route.ts), 그것은
+  --   한 겹뿐이었다 — 공고 2.4절은 규칙을 어긴 요청을 「서버**나 DB**」가 막으라고 한다.
+  --   승인 4조건을 INSERT 에서 검사하는 쪽이 아니라 **거부**를 고른 까닭: 공고가 요구한
+  --   것은 조건 통과가 아니라 「초안으로 시작해 승인 과정을 거치는 것」이다.
+  --   → TEST-PLAN E32
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.approved THEN
+      RAISE EXCEPTION 'T5: 문항은 초안으로만 만들 수 있다. 승인은 따로 해야 한다 (공고 2.2절 2번)';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  -- 여기부터는 UPDATE 다. false → true 로 바뀌는 순간에만 검사한다. 그 밖의 UPDATE 는 통과.
   IF NOT (OLD.approved = false AND NEW.approved = true) THEN
     RETURN NEW;
   END IF;
@@ -397,14 +430,15 @@ BEGIN
   --    보는 범위: body 와 choices 4개 전부 (DESIGN 4.5절, PRD FR-4.7)
   v_haystack := coalesce(NEW.body, '') || ' ' || coalesce(array_to_string(NEW.choices, ' '), '');
   IF v_haystack ~ '(가장|최초|최고|제일|최대|최소)' THEN
-    IF btrim(coalesce(NEW.criterion, '')) = '' THEN
+    IF btrim(coalesce(NEW.criterion, ''), c_trim) = '' THEN
       RAISE EXCEPTION 'T5 조건①: 최상급 표현이 든 문항은 판단 기준이 있어야 승인할 수 있다 (공고 2.5절 3번)';
     END IF;
   END IF;
 
   -- ② evidence 가 비어 있지 않고, 그 문장이 그 대회의 source_text 안에 그대로 있어야 한다
-  --    「그대로」의 범위: 앞뒤 공백만 떼고 그 밖의 글자는 하나도 바꾸지 않는다.
-  v_evidence := btrim(coalesce(NEW.evidence, ''));
+  --    「그대로」의 범위: 앞뒤 공백(c_trim 집합)만 떼고 그 밖의 글자는 하나도 바꾸지 않는다.
+  --    서버의 .trim() 과 같은 집합이다 — 위 DECLARE 의 c_trim 설명을 볼 것.
+  v_evidence := btrim(coalesce(NEW.evidence, ''), c_trim);
   IF v_evidence = '' THEN
     RAISE EXCEPTION 'T5 조건②: 근거 문장이 비어 있으면 승인할 수 없다 (공고 2.5절 3번)';
   END IF;
@@ -425,7 +459,7 @@ BEGIN
   END IF;
 
   -- ③ evidence_source 가 비어 있지 않아야 한다
-  IF btrim(coalesce(NEW.evidence_source, '')) = '' THEN
+  IF btrim(coalesce(NEW.evidence_source, ''), c_trim) = '' THEN
     RAISE EXCEPTION 'T5 조건③: 근거의 출처가 비어 있으면 승인할 수 없다 (공고 2.5절 3번)';
   END IF;
 
@@ -747,7 +781,7 @@ CREATE OR REPLACE TRIGGER t4_profile_role_immutable
   FOR EACH ROW EXECUTE FUNCTION qz_internal.t4_profile_role_immutable();
 
 CREATE OR REPLACE TRIGGER t5_question_approval_guard
-  BEFORE UPDATE ON public.qz_questions
+  BEFORE INSERT OR UPDATE ON public.qz_questions
   FOR EACH ROW EXECUTE FUNCTION qz_internal.t5_question_approval_guard();
 
 CREATE OR REPLACE TRIGGER t6_attempt_update_guard
@@ -932,10 +966,10 @@ ALTER TABLE public.qz_responses FORCE ROW LEVEL SECURITY;
 --   JOIN pg_namespace n ON n.oid = p.pronamespace
 --   WHERE n.nspname IN ('public', 'qz_internal') ORDER BY n.nspname, p.proname;
 --
--- E16 T1~T8 의 search_path 고정과 SECURITY INVOKER 유지:
+-- E16 T1~T9 의 search_path 고정과 SECURITY INVOKER 유지:
 --   SELECT proname, proconfig, prosecdef FROM pg_proc
 --   WHERE pronamespace = 'qz_internal'::regnamespace ORDER BY proname;
---   기대: proconfig 에 search_path=pg_catalog, public / prosecdef = false (8개 모두)
+--   기대: proconfig 에 search_path=pg_catalog, public / prosecdef = false (9개 모두)
 --
 -- E30 제출 RPC 함수의 EXECUTE 와 고정 설정:
 --   SELECT p.oid::regprocedure, p.proacl, p.prosecdef, p.proconfig,

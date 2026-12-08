@@ -11,7 +11,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:unit": "tsc -p tsconfig.unit.json && node tests/unit.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
