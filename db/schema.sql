@@ -169,10 +169,15 @@ CREATE TABLE public.qz_attempts (
          ELSE floor(extract(epoch FROM (submitted_at - started_at)))::integer END
   ) STORED,
 
-  -- 지각: 300초를 **넘으면** 지각. 정확히 300초는 지각이 아니다 (2.2-5)
+  -- 지각: **버리지 않은** 경과가 300초를 넘으면 지각. 정확히 300초는 지각이 아니다 (2.2-5)
+  --
+  -- `floor()` 를 쓰지 않는다 〔2026-12-08 바로잡음〕. 버린 초로 견주면 실제 300.7초 제출이
+  -- `floor(300.7) = 300` 이라 **정시로 접수되어 순위표에 들어간다.** 공고 2.2절 5번은
+  -- 「제한 시간이 지난 뒤 제출한 답안」을 지각으로 정하므로 300초를 넘긴 순간부터 지각이다.
+  -- 공고 2.2절 6번의 **버림은 걸린 시간의 표시와 순위 계산에만** 쓴다(위 elapsed_seconds).
   is_late boolean GENERATED ALWAYS AS (
     CASE WHEN submitted_at IS NULL THEN NULL
-         ELSE floor(extract(epoch FROM (submitted_at - started_at))) > 300 END
+         ELSE extract(epoch FROM (submitted_at - started_at)) > 300 END
   ) STORED,
 
   CONSTRAINT qz_attempts_leave_count_check
@@ -187,7 +192,7 @@ CREATE TABLE public.qz_attempts (
 );
 
 COMMENT ON COLUMN public.qz_attempts.elapsed_seconds IS '생성 열. 애플리케이션이 쓸 수 없다(DESIGN 4.4절)';
-COMMENT ON COLUMN public.qz_attempts.is_late         IS '생성 열. elapsed_seconds > 300 일 때만 참';
+COMMENT ON COLUMN public.qz_attempts.is_late         IS '생성 열. 버리지 않은 경과가 300초를 넘을 때만 참(버린 elapsed_seconds 로 견주지 않는다)';
 
 
 -- 1-5. qz_responses — 답안
@@ -730,10 +735,13 @@ BEGIN
 
   -- ⑥ 제출 시각과 점수를 쓴다. 지각이면 0점 (공고 2.2절 5번).
   --    지각 판정과 submitted_at 이 **같은 문장의 같은 now()** 를 쓴다.
+  --    생성 열 `is_late` 와 **같은 식**이다 — `floor()` 를 쓰지 않는다 〔2026-12-08 바로잡음〕.
+  --    버린 초로 견주면 300.7초 제출이 0점이 아니라 제 점수를 받아, `is_late = false` 와
+  --    맞물려 순위표에까지 들어간다.
   UPDATE public.qz_attempts AS a
      SET submitted_at = now(),
          score = CASE
-                   WHEN floor(extract(epoch FROM (now() - a.started_at))) > 300 THEN 0
+                   WHEN extract(epoch FROM (now() - a.started_at)) > 300 THEN 0
                    ELSE p_raw_score
                  END
    WHERE a.id = p_attempt_id

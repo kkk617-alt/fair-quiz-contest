@@ -81,11 +81,32 @@ is('20개', rules.isApprovedCountOk(20), true);
 is('21개', rules.isApprovedCountOk(21), false);
 
 /* ================= H4 지각 판정 (공고 2.2-5) ================= */
-group('H4 지각 판정 — 정확히 300초는 지각이 아니다 (공고 2.2-5)');
-is('299초', rules.isLate(299), false);
-is('300초', rules.isLate(300), false);
-is('301초', rules.isLate(301), true);
-is('315초 (채점 프로그램이 내는 때)', rules.isLate(315), true);
+group('H4 지각 판정 — 버리지 않은 경과를 300초와 견준다 (공고 2.2-5)');
+{
+  // **버린 초로 견주지 않는다** 〔2026-12-08 바로잡음〕. 그 전 판은 `isLate(버린 초)` 라서
+  // 실제 300.7초 제출이 `Math.floor(300.7) = 300` 이라 정시로 접수됐다.
+  // 두 날짜를 넘기므로 버린 값을 잘못 넘길 자리가 없다.
+  const late = (ms) => rules.isLateAt(new Date(0), new Date(ms));
+
+  is('299.9초 → 정시', late(299_900), false);
+  is('정확히 300초 → 정시 (지각이 아니다)', late(300_000), false);
+  is('300.001초 → 지각', late(300_001), true);
+  is('300.7초 → 지각 (버린 초로 보면 300이라 정시로 새던 자리)', late(300_700), true);
+  is('301초 → 지각', late(301_000), true);
+  is('315초 → 지각 (채점 프로그램이 내는 때)', late(315_000), true);
+
+  // 버림은 **표시와 순위**에만 쓴다. 같은 300.7초가 두 쓰임에서 다르게 보인다.
+  is('300.7초의 걸린 시간은 300 (표시·순위용 버림)',
+    rules.elapsedSeconds(new Date(0), new Date(300_700)), 300);
+  is('그런데 지각이다 — 두 값이 서로 다른 일을 한다', late(300_700), true);
+
+  // 경계 바로 아래·위를 1밀리초로 집는다.
+  is('299.999초 → 정시', late(299_999), false);
+  is('300.0초에서 1밀리초 더 → 지각', late(300_000 + 1), true);
+
+  // 음수·0은 지각이 아니다(제출 시각이 시작 시각보다 앞설 수 없다 — CHECK 가 막는다).
+  is('0초 → 정시', late(0), false);
+}
 
 /* ================= H5 걸린 시간 (공고 2.2-6) ================= */
 group('H5 걸린 시간 — 초 단위 버림 (공고 2.2-6)');
@@ -434,13 +455,23 @@ group('제출 결과의 첫 낱말 (공고 2.6.6) — 표가 아니라 DB 값에
 /* ====== 지각 경계가 제출 글과 맞물리는가 (공고 2.2-5) ====== */
 group('지각 경계와 제출 글이 맞물린다 (공고 2.2-5)');
 {
-  // 정확히 300초는 지각이 아니므로 「제출」이고, 301초부터 「지각」이다.
-  const textFor = (elapsed, score, total) =>
-    rules.isLate(elapsed) ? codes.lateText(elapsed) : codes.submittedText(score, total);
-  is('299초 → 제출', textFor(299, 5, 5).startsWith('제출'), true);
-  is('300초 → 제출 (지각이 아니다)', textFor(300, 5, 5).startsWith('제출'), true);
-  is('301초 → 지각', textFor(301, 5, 5).startsWith('지각'), true);
-  is('315초 → 지각 (채점 프로그램의 정상 경로)', textFor(315, 5, 5).startsWith('지각'), true);
+  // 정확히 300초는 지각이 아니므로 「제출」이고, 300초를 넘기면 「지각」이다.
+  // 글에 적는 걸린 시간은 **버린 초**이고, 지각 판정은 **버리지 않은 경과**로 한다.
+  const textFor = (ms, score, total) => {
+    const started = new Date(0);
+    const submitted = new Date(ms);
+    return rules.isLateAt(started, submitted)
+      ? codes.lateText(rules.elapsedSeconds(started, submitted))
+      : codes.submittedText(score, total);
+  };
+  is('299.9초 → 제출', textFor(299_900, 5, 5).startsWith('제출'), true);
+  is('300초 → 제출 (지각이 아니다)', textFor(300_000, 5, 5).startsWith('제출'), true);
+  is('300.001초 → 지각', textFor(300_001, 5, 5).startsWith('지각'), true);
+  is('300.7초 → 지각', textFor(300_700, 5, 5).startsWith('지각'), true);
+  is('301초 → 지각', textFor(301_000, 5, 5).startsWith('지각'), true);
+  is('315초 → 지각 (채점 프로그램의 정상 경로)', textFor(315_000, 5, 5).startsWith('지각'), true);
+  // 300.7초의 글에는 **버린 초**가 적힌다 — 점수는 0이고 순위표에는 들어가지 않는다.
+  is('300.7초 글의 초는 300', textFor(300_700, 5, 5), codes.lateText(300));
 }
 
 

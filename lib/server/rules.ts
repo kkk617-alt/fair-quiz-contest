@@ -109,14 +109,29 @@ export function revealAt(ends: Date): Date {
   return new Date(ends.getTime() + REVEAL_DELAY_SECONDS * 1000);
 }
 
-/** 걸린 시간(초). 초 단위 **버림** (공고 2.2절 6번). */
+/**
+ * 걸린 시간(초). 초 단위 **버림** (공고 2.2절 6번).
+ *
+ * **표시와 순위 계산에만 쓴다.** 이 값으로 지각을 판정하지 않는다 — 아래 `isLateAt()` 을 보라.
+ */
 export function elapsedSeconds(startedAt: Date, submittedAt: Date): number {
   return Math.floor((submittedAt.getTime() - startedAt.getTime()) / 1000);
 }
 
-/** 지각인가. **정확히 300초는 지각이 아니다** (공고 2.2절 5번). */
-export function isLate(elapsed: number): boolean {
-  return elapsed > ATTEMPT_LIMIT_SECONDS;
+/**
+ * 지각인가. **버리지 않은** 경과를 300초와 견준다 (공고 2.2절 5번).
+ *
+ * 〔2026-12-08 바로잡음 — 고치기 전 판은 커밋 `d02b8ed`〕. 그 전에는 `isLate(elapsed: number)`
+ * 가 **버린 초**를 받았다. 그러면 실제 300.7초 제출이 `Math.floor(300.7) = 300` 이라
+ * **정시로 접수된다.** 공고 2.2절 5번은 「제한 시간이 지난 뒤 제출한 답안」을 지각으로 정하므로
+ * 300초를 넘긴 순간부터 지각이고, 공고 2.2절 6번의 버림은 **걸린 시간의 표시와 순위에만** 쓴다.
+ *
+ * 버린 초를 받는 꼴을 아예 없앴다 — 두 날짜를 받으므로 버린 값을 잘못 넘길 자리가 없다.
+ * `db/schema.sql` 의 생성 열 `is_late` 와 제출 함수가 **같은 식**을 쓴다.
+ * 판정의 기준은 언제나 **서버·DB 시각**이다(공고 2.2절 5번).
+ */
+export function isLateAt(startedAt: Date, submittedAt: Date): boolean {
+  return submittedAt.getTime() - startedAt.getTime() > ATTEMPT_LIMIT_SECONDS * 1000;
 }
 
 /** 승인 문항 수가 응시를 열 수 있는 범위인가 (공고 2.2절 3번). 양쪽 끝을 포함한다. */
