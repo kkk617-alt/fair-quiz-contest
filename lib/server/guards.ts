@@ -20,9 +20,18 @@ import { serverDb } from './db';
  * 응답 차이로 알아낼 수 없게 한다.
  */
 
-/** 공고 2.6.6항의 `result` 첫 낱말 네 가지 가운데 둘을 여기서 쓴다. */
+/**
+ * `result` 의 첫 낱말 (공고 2.6.6항).
+ *
+ * 공고는 **네 가지 결과에만** 첫 낱말을 정한다 — 제출·지각·막힘, 그리고 **AI 초안 실패**가
+ * `실패`다. 그래서 `FAILED` 는 AI 초안 경로에서만 쓴다. 규칙이 막은 것이 아니라 서버가
+ * 처리하지 못한 경우에는 **네 낱말 가운데 어느 것으로도 시작하지 않는 글**을 쓴다
+ * (`ERRORED`). 성공이나 서버 사정을 `실패`·`막힘` 으로 적으면 채점 프로그램이 다른 결과로
+ * 읽을 수 있다.
+ */
 export const BLOCKED = '막힘';
 export const FAILED = '실패';
+export const ERRORED = '처리하지 못했습니다';
 
 export class GuardError extends Error {
   /** 화면의 `result` 표지에 그대로 쓸 수 있는 글. 「막힘」 또는 「실패」로 시작한다. */
@@ -39,14 +48,20 @@ export function blocked(detail: string, status = 403): GuardError {
   return new GuardError(`${BLOCKED}: ${detail}`, status);
 }
 
+/** AI 초안 실패에만 쓴다 (공고 2.6.6항·2.6.4항). */
 export function failed(detail: string, status = 500): GuardError {
   return new GuardError(`${FAILED}: ${detail}`, status);
+}
+
+/** 규칙이 막은 것이 아니라 서버가 처리하지 못한 경우. 예약된 네 낱말을 쓰지 않는다. */
+export function errored(detail: string, status = 500): GuardError {
+  return new GuardError(`${ERRORED} — ${detail}`, status);
 }
 
 /** 어떤 예외든 `result` 에 쓸 수 있는 글로 바꾼다. 내부 사정을 자세히 흘리지 않는다. */
 export function toResultText(cause: unknown): string {
   if (cause instanceof GuardError) return cause.resultText;
-  return `${FAILED}: 처리 중 문제가 생겼다`;
+  return `${ERRORED} — 잠시 뒤 다시 시도해 주세요`;
 }
 
 export function statusOf(cause: unknown): number {
@@ -67,7 +82,7 @@ export type ProfileContext = UserContext & {
 export async function requireUser(): Promise<UserContext> {
   const viewer = await currentViewer();
 
-  if (viewer.state === 'error') throw failed('지금은 처리할 수 없다');
+  if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
   if (viewer.state === 'anonymous') throw blocked('로그인이 필요하다', 401);
 
   return { userId: viewer.userId, db: serverDb() };
@@ -82,7 +97,7 @@ export async function requireUser(): Promise<UserContext> {
 export async function requireProfile(): Promise<ProfileContext> {
   const viewer = await currentViewer();
 
-  if (viewer.state === 'error') throw failed('지금은 처리할 수 없다');
+  if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
   if (viewer.state === 'anonymous') throw blocked('로그인이 필요하다', 401);
   if (viewer.state === 'no-role') throw blocked('역할이 없다');
 
