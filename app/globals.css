@@ -263,3 +263,26 @@ textarea {
 .answer-row {
   font-size: 0.95rem;
 }
+
+/* 순위표·응시 목록 (DESIGN 10.2절) */
+.leaderboard,
+.attempts {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+}
+
+.leaderboard th,
+.leaderboard td,
+.attempts th,
+.attempts td {
+  border-bottom: 1px solid #e5e7eb;
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+}
+
+.leaderboard th,
+.attempts th {
+  font-weight: 600;
+  color: #4b5563;
+}

@@ -29,6 +29,7 @@ const dbErrors = require(path.join(OUT, 'server', 'db-errors.js'));
 const form = require(path.join(OUT, 'server', 'form.js'));
 const codes = require(path.join(OUT, 'result-codes.js'));
 const shuffle = require(path.join(OUT, 'server', 'shuffle.js'));
+const ranking = require(path.join(OUT, 'ranking.js'));
 
 let pass = 0;
 let fail = 0;
@@ -442,6 +443,142 @@ group('지각 경계와 제출 글이 맞물린다 (공고 2.2-5)');
   is('315초 → 지각 (채점 프로그램의 정상 경로)', textFor(315, 5, 5).startsWith('지각'), true);
 }
 
+
+/* ====== H10 순위 매기기 (공고 2.3절 4번) ====== */
+group('H10 순위 — 동점이면 걸린 시간, 둘 다 같으면 같은 순위 (공고 2.3-4)');
+{
+  const r = (rows) => ranking.ranked(rows).map((row) => `${row.rank}:${row.name}`);
+
+  // TEST-PLAN H10 의 보기: 동점·동시간이 같은 순위이고 다음은 인원만큼 건너뛴다 (1, 1, 3).
+  is(
+    '동점·동시간 2명 → 1, 1, 3',
+    r([
+      { name: '가', score: 5, elapsed: 100 },
+      { name: '나', score: 5, elapsed: 100 },
+      { name: '다', score: 4, elapsed: 50 },
+    ]),
+    ['1:가', '1:나', '3:다'],
+  );
+
+  // dense_rank() 라면 1, 1, 2 가 된다. 그것이 아님을 못 박는다.
+  is(
+    '건너뛴다 — 1, 1, 2 가 아니다',
+    ranking.ranked([
+      { name: '가', score: 5, elapsed: 100 },
+      { name: '나', score: 5, elapsed: 100 },
+      { name: '다', score: 4, elapsed: 50 },
+    ])[2].rank,
+    3,
+  );
+
+  is(
+    '3명이 같으면 다음은 4위',
+    r([
+      { name: '가', score: 5, elapsed: 10 },
+      { name: '나', score: 5, elapsed: 10 },
+      { name: '다', score: 5, elapsed: 10 },
+      { name: '라', score: 5, elapsed: 11 },
+    ]),
+    ['1:가', '1:나', '1:다', '4:라'],
+  );
+
+  // 점수가 같으면 **걸린 시간이 짧은 쪽이 앞**이다.
+  is(
+    '동점이면 걸린 시간이 짧은 쪽이 앞',
+    r([
+      { name: '느림', score: 5, elapsed: 200 },
+      { name: '빠름', score: 5, elapsed: 100 },
+    ]),
+    ['1:빠름', '2:느림'],
+  );
+
+  // 점수가 다르면 걸린 시간은 보지 않는다.
+  is(
+    '점수가 높은 쪽이 먼저 (시간이 길어도)',
+    r([
+      { name: '낮은점수', score: 1, elapsed: 1 },
+      { name: '높은점수', score: 5, elapsed: 300 },
+    ]),
+    ['1:높은점수', '2:낮은점수'],
+  );
+
+  is('빈 순위표', ranking.ranked([]), []);
+  is('한 명이면 1위', r([{ name: '혼자', score: 0, elapsed: 0 }]), ['1:혼자']);
+  is(
+    '0점끼리도 걸린 시간으로 가른다',
+    r([
+      { name: '늦음', score: 0, elapsed: 299 },
+      { name: '이름', score: 0, elapsed: 5 },
+    ]),
+    ['1:이름', '2:늦음'],
+  );
+
+  // 같은 순위 안의 차례는 **이름**으로 정한다 — 들어온 순서에 따라 화면이 달라지지 않게.
+  is(
+    '같은 순위는 이름 순서로 선다',
+    r([
+      { name: '나중', score: 3, elapsed: 7 },
+      { name: '가장먼저', score: 3, elapsed: 7 },
+    ]),
+    ['1:가장먼저', '1:나중'],
+  );
+  is(
+    '들어온 순서를 뒤집어도 같은 결과',
+    r([
+      { name: '가장먼저', score: 3, elapsed: 7 },
+      { name: '나중', score: 3, elapsed: 7 },
+    ]),
+    ['1:가장먼저', '1:나중'],
+  );
+
+  is('원본을 고치지 않는다', (() => {
+    const rows = [
+      { name: '가', score: 1, elapsed: 2 },
+      { name: '나', score: 9, elapsed: 2 },
+    ];
+    ranking.ranked(rows);
+    return rows.map((row) => row.name);
+  })(), ['가', '나']);
+
+  // 돌려주는 줄에 **이메일도 player_id 도 없다**(공고 2.3절 4번).
+  is(
+    '줄의 열이 rank·name·score·elapsed 넷뿐이다',
+    Object.keys(ranking.ranked([{ name: '가', score: 1, elapsed: 2 }])[0]).sort(),
+    ['elapsed', 'name', 'rank', 'score'],
+  );
+
+  // 순위가 **1부터 빠짐없이 올라가고** 줄 수를 넘지 않는다.
+  let shapeOk = true;
+  for (let trial = 0; trial < 200; trial += 1) {
+    const rows = [];
+    const n = 1 + (trial % 8);
+    for (let i = 0; i < n; i += 1) {
+      rows.push({ name: `이름${i}`, score: trial % 3, elapsed: (trial + i) % 4 });
+    }
+    const out = ranking.ranked(rows);
+    if (out.length !== n) shapeOk = false;
+    if (out[0].rank !== 1) shapeOk = false;
+    for (let i = 0; i < out.length; i += 1) {
+      if (out[i].rank < 1 || out[i].rank > n) shapeOk = false;
+      if (i > 0 && out[i].rank < out[i - 1].rank) shapeOk = false;
+      // 순위가 올라갔다면 **앞의 줄 수만큼** 올라가야 한다 (건너뛰기 규칙).
+      if (i > 0 && out[i].rank !== out[i - 1].rank && out[i].rank !== i + 1) shapeOk = false;
+    }
+  }
+  is('순위는 1부터 시작해 줄어들지 않고, 올라갈 때는 인원만큼 건너뛴다 (200번)', shapeOk, true);
+}
+
+/* ====== 순위표에 숫자만 들어가는가 (공고 2.6.8) ====== */
+group('rank·score·elapsed 는 숫자다 (공고 2.6.8)');
+{
+  const row = ranking.ranked([{ name: '가', score: 3, elapsed: 125 }])[0];
+  is('rank 가 숫자', typeof row.rank, 'number');
+  is('score 가 숫자', typeof row.score, 'number');
+  is('elapsed 가 숫자', typeof row.elapsed, 'number');
+  // 「3점」·「3/5」 같은 글이 끼어들 자리가 없다 — 화면이 이 값을 그대로 쓴다.
+  is('score 를 글로 바꾸면 단위가 붙지 않는다', String(row.score), '3');
+  is('elapsed 를 글로 바꾸면 단위가 붙지 않는다', String(row.elapsed), '125');
+}
 console.log(`\n===== 통과 ${pass} · 실패 ${fail} =====`);
 if (fail) {
   console.log('실패한 것: ' + fails.join(' / '));

@@ -1,11 +1,21 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
+import { AttemptList } from '@/app/_components/attempt-list';
+import { Leaderboard } from '@/app/_components/leaderboard';
 import { MyAnswers } from '@/app/_components/my-answers';
 import { SetterPanel } from '@/app/_components/setter-panel';
 import { currentViewer } from '@/lib/server/auth';
 import { findMyAttempt, getMyAnswers, type MyAnswersView } from '@/lib/server/attempts';
-import { getContestSummary, getSetterView, type SetterView } from '@/lib/server/queries';
+import {
+  getAttemptList,
+  getContestSummary,
+  getLeaderboard,
+  getSetterView,
+  type AttemptListRow,
+  type SetterView,
+} from '@/lib/server/queries';
+import type { RankedRow } from '@/lib/ranking';
 import {
   ATTEMPT_LIMIT_SECONDS,
   formatSeoul,
@@ -23,9 +33,12 @@ import { TESTID } from '@/lib/testids';
  * - **누구나 볼 수 있는 공개 정보**와 `result` (공고 2.1절)
  * - **자기 대회를 보는 출제자**에게만 자료 칸·문항 넣기 칸·초안 카드 (공고 2.6.4항·2.6.5항)
  *
- * 아직 없는 것: 응시 시작과 응시 목록(M6), 순위표와 내 답안(M7), AI 초안 단추(M8).
- * 동작하지 않는 표지를 미리 뿌리지 않는다 — 채점 프로그램은 표지를 찾으면 그 기능이
- * 있다고 보고 시험한다(공고 3.2절 5번).
+ * - 응시 시작과 이어 풀기, 내 답안(M6)
+ * - 순위표와 `leaderboard-link`, 출제자의 응시 목록과 `leave-count`(M7)
+ *
+ * 아직 없는 것: **AI 초안 단추(M8) 하나뿐**이다 〔2026-12-08 갱신 — 그 전 머리말은 M6·M7을
+ * 「아직 없는 것」으로 적어 두어 실제와 어긋났다〕. 동작하지 않는 표지를 미리 뿌리지 않는다 —
+ * 채점 프로그램은 표지를 찾으면 그 기능이 있다고 보고 시험한다(공고 3.2절 5번).
  */
 
 type Params = Promise<{ id: string }>;
@@ -62,12 +75,23 @@ export default async function ContestPage({
 
   // 출제자 칸. **소유 확인은 조회가 한다** — 자기 대회가 아니면 `null` 이 온다.
   // 로그인하지 않았으면 조회조차 하지 않는다.
+  /**
+   * **「내 대회가 아니다」와 「읽지 못했다」를 가린다** 〔2026-12-08 바로잡음, 검토자 지적〕.
+   *
+   * 그 전 판은 조회 실패를 `setterView = null` 로 삼켰고, 아래 `canAttempt` 가 그 `null` 을
+   * 「내 대회가 아니다」로 읽었다. 그래서 조회가 한 번 실패하면 **자기 대회를 보는 출제자에게
+   * 응시 시작 단추가 보였다**(공고 2.1절은 자기 대회 응시를 금지한다. 경로는 그래도 막지만
+   * 화면 표시가 규칙과 어긋난다). 모를 때는 단추를 두지 않는 쪽으로 닫는다.
+   */
   let setterView: SetterView | null = null;
+  let ownership: 'mine' | 'not-mine' | 'unknown' = 'not-mine';
   if (viewer.state === 'ready' || viewer.state === 'no-role') {
     try {
       setterView = await getSetterView(contest.id, viewer.userId);
+      ownership = setterView === null ? 'not-mine' : 'mine';
     } catch {
       setterView = null;
+      ownership = 'unknown';
     }
   }
 
@@ -82,7 +106,7 @@ export default async function ContestPage({
    *   허락한 세 가지 방식 가운데 하나다. 단추를 때에 따라 없애면 채점 프로그램이 표지를
    *   찾지 못할 수 있다.
    */
-  const canAttempt = viewer.state === 'ready' && setterView === null;
+  const canAttempt = viewer.state === 'ready' && ownership === 'not-mine';
   let myAttempt: { id: string; submitted: boolean } | null = null;
   if (canAttempt) {
     try {
@@ -109,6 +133,40 @@ export default async function ContestPage({
       myAnswers = await getMyAnswers(myAttempt.id, viewer.userId, now);
     } catch {
       myAnswers = null;
+    }
+  }
+
+  /**
+   * 순위표 (공고 2.3절 4번, 2.6.8항) — **누구나 본다.** 로그인을 보지 않는다.
+   *
+   * DESIGN 7.1절이 「대회 화면에 직접 두고 `/contests/[id]/leaderboard` 와
+   * `leaderboard-link` 도 함께 둔다」로 정했다. 공고 2.6.8항은 「순위표가 대회 화면에
+   * **없으면** 링크를 둠」이라 하여 **있을 때 링크를 금지하지 않는다**.
+   */
+  let leaderboard: RankedRow[] = [];
+  let leaderboardFailed = false;
+  try {
+    leaderboard = await getLeaderboard(contest.id);
+  } catch {
+    leaderboard = [];
+    leaderboardFailed = true;
+  }
+
+  /**
+   * 출제자의 응시 목록 (공고 2.2절 8번, 2.6.6항 `leave-count`).
+   *
+   * **자기 대회일 때만.** 소유 확인은 조회가 한다 — 남의 대회면 `null` 이다.
+   */
+  let attemptList: AttemptListRow[] | null = null;
+  let attemptListFailed = false;
+  if (ownership === 'mine' && (viewer.state === 'ready' || viewer.state === 'no-role')) {
+    try {
+      attemptList = await getAttemptList(contest.id, viewer.userId);
+      // 소유 확인은 조회가 또 한다. `null` 이면 내 대회가 아니라는 뜻이다.
+      attemptListFailed = false;
+    } catch {
+      attemptList = null;
+      attemptListFailed = true;
     }
   }
 
@@ -183,9 +241,24 @@ export default async function ContestPage({
 
       {myAnswers ? <MyAnswers view={myAnswers} /> : null}
 
+      {/* 자기 대회면 목록 칸을 **남긴다.** 읽지 못했으면 그렇게 적는다(표지는 줄과 함께
+          생기므로, 읽지 못한 때에 `leave-count` 가 없는 것은 그대로다). */}
+      {ownership === 'mine' ? (
+        <AttemptList rows={attemptList ?? []} failed={attemptListFailed} />
+      ) : null}
+
+      <Leaderboard rows={leaderboard} failed={leaderboardFailed} />
+
+      <p>
+        {/* 순위표가 이 화면에 있어도 링크를 함께 둔다(DESIGN 7.1절, 공고 2.6.8항). */}
+        <Link href={`/contests/${contest.id}/leaderboard`} data-testid={TESTID.leaderboardLink}>
+          순위표
+        </Link>
+      </p>
+
       <section className="card">
         <h2>아직 만들지 않은 것</h2>
-        <p className="muted">순위표와 AI 초안은 다음 단계에서 이 화면에 들어옵니다.</p>
+        <p className="muted">AI 초안은 다음 단계에서 이 화면에 들어옵니다.</p>
       </section>
     </section>
   );
