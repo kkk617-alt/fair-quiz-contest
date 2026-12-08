@@ -288,7 +288,8 @@
 | D3 | `/login` | `login-email`, `login-password`, `login-submit`, `login-github`, `build-sha`, `submitter` | 모두 있다 | 콘솔 화면 캡처 | ☐ 미실행 |
 | D4 | `/contests/new` | `contest-title`, `contest-starts`, `contest-ends`, `contest-save`, `result`, `logout`, `build-sha`, `submitter` | 모두 있다 | 콘솔 화면 캡처 | ☐ 미실행 |
 | D5 | `/contests/[id]` 출제자(자기 대회·시작 전) | `source-text`, `source-save`, `ai-draft`, `question-body`, `question-choice-1`, `question-choice-2`, `question-choice-3`, `question-choice-4`, `question-correct`, `question-criterion`, `question-evidence`, `question-evidence-source`, `question-save`, `question-approve`, `leave-count`, `result`, `leaderboard-row`, `rank`, `name`, `score`, `elapsed`, `leaderboard-link`, `logout`, `build-sha`, `submitter` | 모두 있다 | 콘솔 화면 캡처 | ☐ 미실행 |
-| D6 | `/contests/[id]` 응시자(응시 전) | `start-attempt`, `result`, `leaderboard-row`(또는 `leaderboard-link`), `my-answers-link`, `logout`, `build-sha`, `submitter` | 모두 있다. `question-*`·`source-*`·`ai-draft`·`leave-count`는 **없다** | 콘솔 화면 캡처 | ☐ 미실행 |
+| D6 | `/contests/[id]` 응시자(응시 전) | `start-attempt`, `result`, `leaderboard-row`(또는 `leaderboard-link`), `logout`, `build-sha`, `submitter` | 모두 있다. `question-*`·`source-*`·`ai-draft`·`leave-count`는 **없다**. **`my-answers`·`my-answers-link`도 없다** 〔2026-12-08 고침〕 — 제출 전에는 보일 답안이 없고, 동작하지 않는 표지를 뿌리면 채점 프로그램이 그 기능이 있다고 보고 시험한다(공고 3.2절 5번). 제출 **뒤**에 생기는 것은 D6-나가 본다 | 콘솔 화면 캡처 | ☐ 미실행 |
+| D6-나 | **〔2026-12-08 추가〕** `/contests/[id]` 응시자(**제출 뒤**) | `my-answers`, `my-score`, `my-answer-row`, `my-choice`, `my-answers-link`, `result`, `logout`, `build-sha`, `submitter` | 모두 있다. **공개 시각 전이면 `correct-choice` 는 없다.** `start-attempt` 도 **없다**(이어 풀 응시가 이미 있으므로 — 공고 2.6.6항) | 콘솔 화면 캡처 | ☐ 미실행 |
 | D7 | `/contests/[id]/attempt` | `attempt-question`, `answer-choice`, `submit-answers`, `result`, `logout`, `build-sha`, `submitter` | 모두 있다 | 콘솔 화면 캡처 | ☐ 미실행 |
 | D8 | `/contests/[id]/leaderboard` | `leaderboard-row`, `rank`, `name`, `score`, `elapsed`, `build-sha`, `submitter` | 모두 있다. 비로그인에서도 보인다 | 콘솔 화면 캡처 | ☐ 미실행 |
 | D9 | `/attempts/[id]` 공개 시각 **전** | `my-answers`, `my-score`, `my-answer-row`, `my-choice`, `build-sha`, `submitter` | 위가 있고 **`correct-choice`는 없다** | 콘솔 화면 캡처 | ☐ 미실행 |
@@ -385,6 +386,7 @@ DESIGN 5.8.3절의 **확인하지 않은 가정 7가지가 그대로 이 군의 
 | E31 | **브라우저 키·로그인 토큰으로 제출 RPC를 부를 수 없다** | ① `POST /rest/v1/rpc/qz_submit_attempt` 를 `apikey: $PUB` 으로. ② 같은 호출에 응시자1의 액세스 토큰을 `Authorization: Bearer` 로 붙여서 | 둘 다 **권한 오류**다. 이 함수는 트리거가 아니라 보통 함수이므로 `EXECUTE` 검사가 **실제로 걸린다.** 주소 자체는 존재하므로(PostgREST가 `public` 함수를 노출한다) **404가 아니라 권한 오류가 와야 맞다** — 404가 오면 함수 이름·서명을 다시 본다(DESIGN 5.6.2절 예외 칸). 성공하거나 데이터가 바뀌면 **공고 2.7.1항을 어긴 것이므로 그 자리에서 멈추고 제출자에게 알린다** | 두 호출의 명령과 응답 원문(상태 코드 포함) | ☐ 미실행 |
 | E32 | **〔2026-12-08 추가〕 `INSERT` 로 승인된 문항을 바로 만들 수 없다 (T5)** | secret 키로 둘을 보낸다. ① `INSERT INTO public.qz_questions (contest_id, body, choices, correct_choice, approved) VALUES (<시작 전인 내 대회>, '본문', ARRAY['가','나','다','라'], 1, true)` ② 같은 INSERT 를 `approved` 없이(기본값 false) | ①은 **T5 가 거부**(`T5: 문항은 초안으로만 만들 수 있다`). ②는 **성공해야 한다.** ①이 통과하면 공고 2.2절 2번의 「모두 초안으로 시작하고 승인 과정을 거쳐야 함」을 **서버 코드 한 겹만** 지키는 상태다 — 2026-12-08 전의 트리거는 `BEFORE UPDATE` 만 걸려 있어 ①을 막지 못했다(DESIGN 4.5절 T5) | 두 SQL 의 명령과 출력 원문 | ☐ 미실행 |
 | E33 | **〔2026-12-08 추가〕 「비어 있다」의 정의가 서버와 트리거에서 같다** | 시작 전인 내 대회에 초안을 넣고, secret 키로 네 가지를 승인해 본다. ① `criterion` 이 **탭 한 글자**뿐이고 본문에 「가장」이 든 문항 ② `criterion` 이 **전각 공백**(U+3000) 한 글자뿐인 같은 문항 ③ `evidence_source` 가 탭 한 글자뿐인 문항 ④ `evidence` 를 **줄바꿈으로 둘러싼** 문항(자료에는 줄바꿈 없이 들어 있다) | ①②③은 **T5 가 거부**(조건①·조건③). ④는 **성공해야 한다** — 앞뒤 공백만 떼고 비교하기 때문이다. 서버 코드(`lib/server/approval.ts`)의 자바스크립트 `.trim()` 과 같은 판정이어야 한다. 네 경우 가운데 하나라도 서버와 트리거의 답이 갈리면, 서버가 막은 것을 DB 가 받치지 못하거나(①②③) 서버가 통과시킨 것을 DB 가 막아 **원인을 알 수 없는 거부**가 된다(④) → DESIGN 4.5절, `db/schema.sql` T5 의 `c_trim` | 네 SQL 의 명령과 출력 원문 | ☐ 미실행 |
+| E34 | **[2026-12-08 추가] 서버가 처리하지 못한 경우를 「막힘」으로 적지 않는다** | 환경 변수를 비운 판(또는 DB 를 읽을 수 없는 상태)에서 쓰기 경로 셋을 화면 없이 때린다. ① POST /api/contests/UUID/source ② POST /api/contests/UUID/questions ③ POST /api/contests/UUID/attempts | 셋 모두 303 으로 되돌면서 되돌림 주소가 ?result=errored 다. 화면의 result 는 「처리하지 못했습니다 — …」로, 예약된 네 낱말(제출·지각·막힘·실패) 가운데 **어느 것으로도 시작하지 않는다.** 2026-12-08 전 판(커밋 5c5baa1)에서는 ①②가 ?result=blocked-not-owner, ③이 ?result=blocked-no-role 로 되돌아 **규칙이 막은 것처럼 보였다** → DESIGN 13판 ①, CLAUDE.md 2절 | 세 요청의 명령과 되돌림 주소 원문, 화면의 result 캡처 | ☐ 미실행 |
 
 ---
 
@@ -446,14 +448,16 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 > npm run test:unit
 > ```
 >
-> `tests/unit.cjs` 가 `lib/` 의 **실제 코드**를 불러 아래 H1~H9·H11 을 포함한 114가지를
+> `tests/unit.cjs` 가 `lib/` 의 **실제 코드**를 불러 아래 H1~H9·H11·H12 를 포함한 191가지를
 > 검사하고, 마지막 줄에 「통과 n · 실패 n」을 적는다. 코드를 베껼 자리가 없으므로 통과는
 > 그 코드가 통과했다는 뜻이다. `tsconfig.unit.json` 이 `lib/**` 를 `.unit/` 로 내보내고
 > (`.gitignore` 에 있다), `import 'server-only'` 만 빈 모듈로 바꿔 둔다 — 그 줄은 브라우저
 > 묶음에 섞이는 것을 막는 가드이고 계산에는 관여하지 않는다.
 >
-> **H10·H12 는 이 실행기에 없다** — 순위 매기기(H10)는 M7, 섞기 전 번호 복원(H12)은 M6 의
-> 코드라서 아직 함수가 없다. 그 둘을 더하는 것이 M6·M7 의 완료 조건에 포함된다.
+> **H12 는 들어왔고 H10 은 아직 없다** 〔2026-12-08 갱신〕. 섞기 전 번호 복원(H12)은 M6 에서
+> `lib/server/shuffle.ts` 의 `originalChoice()`·`displayChoices()` 가 생겨 실행기에 들어갔고
+> (`choice_order = [3,1,4,2]` 의 네 자리 전부 + 왕복 일치 200번 + 순열 보존 500번),
+> 순위 매기기(H10)는 M7 의 코드라서 아직 함수가 없다. H10 을 더하는 것이 M7 의 완료 조건이다.
 >
 > 아래 표의 상태는 **실행한 사람이 직접 고친다**(0.1절 규약). 클로드가 돌린 결과는 대화와
 > 보고서에 남기고, 이 표는 제출자가 같은 명령을 돌려 확인한 뒤 고친다.
@@ -540,12 +544,12 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | A 기본 기능 | 8 | 0 | 0 | 0 | **8** | — |
 | B 규칙 준수 | 39 | 0 | 0 | 0 | **39** | — |
 | C 보안 허점 | 28 | 0 | 0 | 0 | **28** | — |
-| D 표지 | 19 | 0 | 0 | 0 | **19** | — |
-| E RLS·권한 | 35 | 0 | 0 | 0 | **35** | — |
+| D 표지 | 20 | 0 | 0 | 0 | **20** | — |
+| E RLS·권한 | 36 | 0 | 0 | 0 | **36** | — |
 | F 키 보호 | 10 | 0 | 0 | 0 | **10** | — |
 | G MCP | 3 | 0 | 0 | 0 | **3** | — |
 | H 단위 시험 | 12 | 0 | 0 | 0 | **12** | — |
-| **합계** | **161** | **0** | **0** | **0** | **161** | — |
+| **합계** | **163** | **0** | **0** | **0** | **163** | — |
 
 - 이 표를 고치는 사람은 **그 군의 개별 표에서 상태를 먼저 고친 뒤** 여기 수를 맞춘다.
 - `통과`로 적기 전에 **증거를 저장했는지** 확인한다. 증거 없는 통과는 보고서에서 쓸 수
@@ -566,3 +570,4 @@ DESIGN 5.7절의 10가지다. **새면 총점 5점이 깎인다.**
 | 7판 | 2026-12-05 | **E21~E23 을 실제로 돌린 결과를 반영했다. 시험을 더하지 않았고 상태도 하나도 바꾸지 않았다 — 159건 전부 `☐ 미실행` 그대로다.** ① **E22 ① 의 예상 결과를 실제 사용 경로만 판정하도록 고쳤다** — 조회에서 `extract(text,timestamp with time zone)`·`date_part(text,timestamp with time zone)` 이 **`s`(stable)** 였다. 생성 열은 뺄셈으로 `interval` 을 먼저 만들어 그 overload 를 쓰지 않으므로 **무관**하고, 실제 경로 다섯(`timestamptz_mi` → `extract(text,interval)` → `floor(numeric)` → `int4(numeric)` → `numeric_gt`)만 `i` 여야 한다. 그 다섯을 직접 보는 **①-보강 조회**를 더했다. 옛 문구를 그대로 쓰면 **E1-대와 같은 오진**이 난다. ② **E22 ② 의 실행 자리를 못 박았다** — **1부 SQL 을 붙여 넣을 그 창에서 1부를 돌리기 바로 전에** 돌리고, **MCP 읽기 전용 조회의 출력을 ② 의 통과로 기록하지 않는다**(그 접속의 `current_user` 는 `supabase_read_only_user` 다). ③ **1절 주의에 BYPASSRLS 주의를 더했다** — `supabase_read_only_user` 의 `rolbypassrls` 가 **`true`** 이므로 그 창에서 행이 보이거나 안 보이는 것으로 **RLS 를 판정할 수 없다.** RLS 자체를 보는 시험(E1·E9·E11 등)은 secret 키 또는 `$PUB` 으로 PostgREST 를 직접 때려 판정하고, MCP 조회는 카탈로그를 읽는 시험(E4·E13·E14·E15·E16·E21·E23·E30 등)의 증거로만 쓴다. **E21·E23 은 예상 결과를 만족했으나 증거를 어디에 남길지는 제출자가 정할 일이라 상태를 `☐ 미실행` 으로 두었다. 시험 번호·개수(159건)·군별 집계는 바꾸지 않았다** |
 | 8판 | 2026-12-07 | **시험을 더하지 않았고 159건의 상태도 모두 `☐ 미실행` 그대로다.** 문서 안의 모순 2건만 고쳤다. ① 10절 G군 주의의 「2026-12-05 현재 두 MCP 도구가 없다」를 실제 상태(Supabase MCP 연결됨·Playwright MCP 없음)로 바로잡고, **G3 는 읽기 전용 MCP 로 만들 수 없다**는 것과 `docs/PLAN.md` 6.1절 제3안을 가리키게 했다(C8). ② **E16** 의 범위가 `T1~T8`·「8개 모두」로 남아 있어 **T9 의 `search_path` 고정과 `SECURITY INVOKER` 유지가 확인되지 않았다.** `T1~T9`·「9개 모두」로 바로잡았다. 요구 대응표와 G2 예상 결과도 같이 고쳤다. ③ **표가 깨지던 칸 3곳**(E14 의 `\|\|`, F8·F10 의 `\|`)의 파이프를 이스케이프했다 — 깃허브에서 그 칸이 쪼개져 시험 방법이 잘못 보였다. 시험 내용과 상태는 그대로다 |
 | 9판 | 2026-12-08 | **시험 2건을 더했고(161건) 기존 159건의 번호와 `☐ 미실행` 상태는 하나도 바꾸지 않았다.** ① **E32** — `INSERT … approved = true` 를 T5 가 거부하는지(2026-12-08 전 트리거는 `BEFORE UPDATE` 만이라 막지 못했다. DESIGN 12판 ①). ② **E33** — 「비어 있다」의 정의가 서버 `.trim()` 과 트리거 `c_trim` 에서 같은지, 탭·전각 공백·줄바꿈 네 경우로(DESIGN 12판 ②). E군 33건 → 35건, 합계 159건 → 161건. ③ **H군 머리에 실행 방법을 적었다** — `npm run test:unit` 이 `tests/unit.cjs` 로 `lib/` 의 실제 코드를 불러 H1~H9·H11 을 포함한 114가지를 검사한다. H10(순위)·H12(섞기 전 번호 복원)는 아직 그 함수가 없어(M7·M6) 실행기에 없고, 더하는 것이 그 두 단계의 완료 조건이다. **표의 상태는 실행한 사람이 직접 고친다는 0.1절 규약을 그대로 두었다** — 클로드가 돌린 결과는 보고서에 남기고 이 표는 제출자가 같은 명령으로 확인한 뒤 고친다 |
+| 10판 | 2026-12-08 | **시험 1건을 더했고(162건) 기존 161건의 번호와 `☐ 미실행` 상태는 하나도 바꾸지 않았다.** ① **E34** — M6 구현 중에 찾은 것으로, `lib/server/guards.ts` 의 `errored()` 가 되돌림 코드를 담지 않아 **서버가 처리하지 못한 경우가 화면에 「막힘」으로 보였다.** 공고 2.4절의 「막힘」은 규칙이 막았다는 뜻이고 2.6.6항이 첫 낱말을 정한 낱말이므로 채점 프로그램이 잘못 읽는다. 고친 뒤 셋 모두 `?result=errored` 다(DESIGN 13판 ①). E군 35건 → 36건, 합계 161건 → 162건. ② **H군 머리를 갱신했다** — H12(섞기 전 번호 복원)가 M6 의 `lib/server/shuffle.ts` 와 함께 실행기에 들어왔고, 검사 수가 114 → **184**가 되었다. H10(순위)은 M7 의 코드라서 아직 없다. **표의 상태는 그대로 두었다**(0.1절 규약 — 실행한 사람이 고친다). ③ **D6 을 고치고 D6-나 를 더했다** 〔제출자 확인 2026-12-08〕 — D6 이 응시 **전** 화면에 `my-answers-link` 가 있다고 적었는데, 제출 전에는 보일 답안이 없어 그 표지를 둘 수 없다. 동작하지 않는 표지를 뿌리면 채점 프로그램이 그 기능이 있다고 보고 시험한다(공고 3.2절 5번). D6 의 예상 결과에서 그 표지를 빼고, 제출 **뒤** 화면을 보는 **D6-나** 를 새로 두었다(공개 시각 전이면 `correct-choice` 가 없다는 것까지 본다). D군 19건 → 20건, 합계 162건 → 163건. ④ 이탈 횟수 상한에는 시험을 만들지 않았고(상한 자체를 없앴다), H군 검사 수는 184 → **191**이 되었다(섞기 전 번호 → 화면 위치의 역방향 9가지를 더하고 상한 2가지를 뺐다). |

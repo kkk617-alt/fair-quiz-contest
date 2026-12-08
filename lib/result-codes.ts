@@ -43,6 +43,19 @@ export const RESULT_TEXT = {
   'blocked-approve-evidence-source': '막힘: 근거의 출처가 비어 있으면 승인할 수 없습니다',
   'blocked-approve-choices': '막힘: 선택지 4개가 서로 달라야 승인할 수 있습니다',
 
+  // 응시 시작 (공고 2.2절 3번·4번, 2.1절, DESIGN 9.2절)
+  'blocked-attempt-contest': '막힘: 응시할 수 없는 대회입니다',
+  'blocked-attempt-closed': '막힘: 시작 시각과 종료 시각 사이에만 응시할 수 있습니다',
+  'blocked-attempt-questions':
+    '막힘: 승인된 문항이 5개 이상 20개 이하일 때만 응시를 시작할 수 있습니다',
+  'blocked-own-contest': '막힘: 자기가 만든 대회에는 응시할 수 없습니다',
+  'blocked-no-role': '막힘: 역할이 없는 계정은 응시할 수 없습니다',
+
+  // 제출 (공고 2.2절 4번·5번, DESIGN 10.1절 4번)
+  'blocked-no-attempt': '막힘: 아직 응시를 시작하지 않았습니다',
+  'blocked-already-submitted': '막힘: 이미 냈음',
+  'blocked-answer-input': '막힘: 답은 선택지 번호로 골라 주세요',
+
   // 서버 사정. 예약된 낱말로 시작하지 않는다.
   errored: '처리하지 못했습니다 — 잠시 뒤 다시 시도해 주세요',
 } as const;
@@ -56,4 +69,27 @@ export function resultTextOf(code: string | string[] | undefined): string | unde
   const value = Array.isArray(code) ? code[0] : code;
   if (!value) return undefined;
   return value in RESULT_TEXT ? RESULT_TEXT[value as ResultCode] : UNKNOWN_RESULT;
+}
+
+/* ------------------------------------------------------------------ *
+ * 제출 결과의 글 — 표가 아니라 DB 값에서 만든다 (공고 2.6.6항)
+ * ------------------------------------------------------------------ */
+
+/**
+ * 제출 결과는 **점수가 들어가므로** 고정된 글로 둘 수 없다. 그래서 쿼리로 넘기지 않고,
+ * 화면이 응시 행(`submitted_at`·`is_late`·`score`)을 읽어 여기서 글을 만든다.
+ *
+ * 그렇게 하면 두 가지가 지켜진다.
+ * - 쿼리에 실린 값으로 「제출」이나 「지각」을 **흉내 낼 수 없다.** 판정의 근거는 DB 뿐이다.
+ * - 새로 고치거나 다시 들어와도 같은 글이 보인다(공고 2.2절 4번의 이어 풀기와 어긋나지 않는다).
+ */
+
+/** 정상 제출. 첫 낱말은 **「제출」** (공고 2.6.6항). */
+export function submittedText(score: number, total: number): string {
+  return `제출: ${total}문항 중 ${score}개 맞음`;
+}
+
+/** 지각 제출. **접수하되** 0점이다. 첫 낱말은 **「지각」** (공고 2.2절 5번, 2.6.6항). */
+export function lateText(elapsedSeconds: number): string {
+  return `지각: 제한 시간 300초를 넘겨(${elapsedSeconds}초) 0점입니다`;
 }

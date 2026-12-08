@@ -102,7 +102,12 @@ export function failed(detail: string, status = 500): GuardError {
 
 /** 규칙이 막은 것이 아니라 서버가 처리하지 못한 경우. 예약된 네 낱말을 쓰지 않는다. */
 export function errored(detail: string, status = 500): GuardError {
-  return new GuardError(`${ERRORED} — ${detail}`, status);
+  // **코드도 함께 담는다** 〔2026-12-08 바로잡음, 그 전 판은 커밋 `5c5baa1`〕.
+  // 코드가 없으면 `codeOf(cause, 'blocked-…')` 가 되돌림 코드로 떨어져, **서버가 처리하지
+  // 못한 경우가 화면에 「막힘」으로 보였다.** 공고 2.4절의 「막힘」은 규칙이 막았다는 뜻이고,
+  // 공고 2.6.6항이 첫 낱말을 정한 낱말이다. 서버 사정을 그 낱말로 적으면 채점 프로그램이
+  // 「규칙이 막았다」로 잘못 읽는다(CLAUDE.md 2절).
+  return new GuardError(`${ERRORED} — ${detail}`, status, 'errored');
 }
 
 /** 어떤 예외든 `result` 에 쓸 수 있는 글로 바꾼다. 내부 사정을 자세히 흘리지 않는다. */
@@ -144,9 +149,11 @@ export async function requireUser(): Promise<UserContext> {
 export async function requireProfile(): Promise<ProfileContext> {
   const viewer = await currentViewer();
 
+  // 되돌릴 코드를 함께 담는다 — 응시 시작 경로가 「로그인」과 「역할 없음」을 가려
+  // 적을 수 있게 한다. 코드를 보지 않는 경로(대회 개최)는 지금까지와 똑같이 동작한다.
   if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
-  if (viewer.state === 'anonymous') throw blocked('로그인이 필요하다', 401);
-  if (viewer.state === 'no-role') throw blocked('역할이 없다');
+  if (viewer.state === 'anonymous') throw blockedAs('blocked-login', '로그인이 필요하다', 401);
+  if (viewer.state === 'no-role') throw blockedAs('blocked-no-role', '역할이 없다');
 
   return {
     userId: viewer.userId,

@@ -28,6 +28,7 @@ const approval = require(path.join(OUT, 'server', 'approval.js'));
 const dbErrors = require(path.join(OUT, 'server', 'db-errors.js'));
 const form = require(path.join(OUT, 'server', 'form.js'));
 const codes = require(path.join(OUT, 'result-codes.js'));
+const shuffle = require(path.join(OUT, 'server', 'shuffle.js'));
 
 let pass = 0;
 let fail = 0;
@@ -262,6 +263,183 @@ group('정답 번호 — 1~4만 받는다 (공고 2.7.3)');
     ['٣', null], ['１', null], ['1;DROP TABLE qz_questions', null]]) {
     is(JSON.stringify(input), parse(input), want);
   }
+}
+
+
+/* ====== H12 섞기와 되돌리기 (공고 2.2-7, 2.7.3) ====== */
+group('H12 화면 위치 → 섞기 전 번호 (공고 2.7.3 「섞기 전 순서의 번호」)');
+{
+  // TEST-PLAN H12 의 보기: choice_order = [3, 1, 4, 2] 일 때 화면 2번째를 고르면 1번이다.
+  const order = [3, 1, 4, 2];
+  is('화면 1번 → 섞기 전 3번', shuffle.originalChoice(order, 1), 3);
+  is('화면 2번 → 섞기 전 1번', shuffle.originalChoice(order, 2), 1);
+  is('화면 3번 → 섞기 전 4번', shuffle.originalChoice(order, 3), 4);
+  is('화면 4번 → 섞기 전 2번', shuffle.originalChoice(order, 4), 2);
+
+  // 범위를 벗어난 위치와 모양이 어긋난 순서는 **고르지 않은 것이 아니라 틀린 입력**이다.
+  is('0번은 없다', shuffle.originalChoice(order, 0), null);
+  is('5번은 없다', shuffle.originalChoice(order, 5), null);
+  is('-1번은 없다', shuffle.originalChoice(order, -1), null);
+  is('소수 자리는 없다', shuffle.originalChoice(order, 1.5), null);
+  is('NaN 은 없다', shuffle.originalChoice(order, Number.NaN), null);
+  is('순서가 없으면 null', shuffle.originalChoice(null, 1), null);
+  is('순서가 3칸이면 null', shuffle.originalChoice([1, 2, 3], 1), null);
+  is('순서에 같은 번호가 있으면 null', shuffle.originalChoice([1, 1, 2, 3], 1), null);
+  is('순서에 0이 있으면 null', shuffle.originalChoice([0, 1, 2, 3], 1), null);
+  is('순서가 글이면 null', shuffle.originalChoice(['1', '2', '3', '4'], 1), null);
+}
+
+group('섞기 전 번호 → 화면 위치 (내 답안 화면이 쓴다, DESIGN 10.3절)');
+{
+  const order = [3, 1, 4, 2];
+  is('섞기 전 3번 → 화면 1번', shuffle.displayPositionOf(order, 3), 1);
+  is('섞기 전 1번 → 화면 2번', shuffle.displayPositionOf(order, 1), 2);
+  is('섞기 전 4번 → 화면 3번', shuffle.displayPositionOf(order, 4), 3);
+  is('섞기 전 2번 → 화면 4번', shuffle.displayPositionOf(order, 2), 4);
+  is('없는 번호는 null', shuffle.displayPositionOf(order, 5), null);
+  is('0은 null', shuffle.displayPositionOf(order, 0), null);
+  is('소수는 null', shuffle.displayPositionOf(order, 1.5), null);
+  is('순서가 어긋나면 null', shuffle.displayPositionOf([1, 1, 2, 3], 1), null);
+
+  // **두 방향이 서로의 역이다.** 어긋나면 내 답안 화면이 응시자가 고르지 않은 자리를 가리킨다.
+  let inverseOk = true;
+  for (let trial = 0; trial < 300; trial += 1) {
+    const o = shuffle.shuffled([1, 2, 3, 4]);
+    for (let p = 1; p <= 4; p += 1) {
+      const original = shuffle.originalChoice(o, p);
+      if (shuffle.displayPositionOf(o, original) !== p) inverseOk = false;
+    }
+  }
+  is('화면 위치 → 번호 → 화면 위치가 제자리로 온다 (300번)', inverseOk, true);
+}
+
+group('선택지 글을 화면 순서로 늘어놓는다 — 섞기 전 번호는 돌려주지 않는다');
+{
+  const order = [3, 1, 4, 2];
+  const choices = ['가', '나', '다', '라'];
+  is('글만 자리가 바뀐다', shuffle.displayChoices(choices, order), ['다', '가', '라', '나']);
+  is('원본을 고치지 않는다', choices, ['가', '나', '다', '라']);
+  is('선택지가 3개면 null', shuffle.displayChoices(['가', '나', '다'], order), null);
+  is('순서가 어긋나면 null', shuffle.displayChoices(choices, [1, 2, 3]), null);
+
+  // **왕복이 맞는가** — 화면 p번째에 보인 글은, p를 되돌린 번호의 글과 같아야 한다.
+  // 이 둘이 어긋나면 사람이 고른 것과 다른 답이 채점된다.
+  let roundTripOk = true;
+  for (let trial = 0; trial < 200; trial += 1) {
+    const o = shuffle.shuffled([1, 2, 3, 4]);
+    const shown = shuffle.displayChoices(choices, o);
+    for (let p = 1; p <= 4; p += 1) {
+      const original = shuffle.originalChoice(o, p);
+      if (shown[p - 1] !== choices[original - 1]) roundTripOk = false;
+    }
+  }
+  is('화면 자리와 되돌린 번호가 늘 짝이 맞는다 (200번)', roundTripOk, true);
+}
+
+group('섞기 자체');
+{
+  // `pick(n) = n - 1` 이면 자기 자리와 바꾸므로 순서가 그대로다. 섞기 알고리즘의 축이 맞는지 본다.
+  const same = shuffle.shuffled(['a', 'b', 'c', 'd'], (n) => n - 1);
+  is('자기 자리와 바꾸면 그대로', same, ['a', 'b', 'c', 'd']);
+
+  const items = ['a', 'b', 'c', 'd'];
+  shuffle.shuffled(items);
+  is('원본을 고치지 않는다', items, ['a', 'b', 'c', 'd']);
+
+  // 몇 번을 섞어도 **잃거나 늘지 않는다.** 하나라도 빠지면 문항이 사라진다.
+  let permutationOk = true;
+  for (let trial = 0; trial < 500; trial += 1) {
+    const got = shuffle.shuffled([1, 2, 3, 4, 5, 6, 7]);
+    const sorted = got.slice().sort((x, y) => x - y);
+    if (JSON.stringify(sorted) !== JSON.stringify([1, 2, 3, 4, 5, 6, 7])) permutationOk = false;
+  }
+  is('늘 같은 원소의 순열이다 (500번)', permutationOk, true);
+
+  // 네 자리가 모두 나오는가. 한 자리에만 몰리면 섞은 것이 아니다.
+  const seenFirst = new Set();
+  for (let trial = 0; trial < 500; trial += 1) seenFirst.add(shuffle.shuffled([1, 2, 3, 4])[0]);
+  is('첫 자리에 네 번호가 모두 나온다 (500번)', seenFirst.size, 4);
+
+  is('positions(4)', shuffle.positions(4), [1, 2, 3, 4]);
+  is('positions(0)', shuffle.positions(0), []);
+}
+
+group('문항마다 선택지 순서를 따로 만든다');
+{
+  const made = shuffle.newChoiceOrder(5);
+  is('문항 수만큼 줄이 생긴다', made.length, 5);
+  is('줄마다 1~4의 순열이다', made.every((row) => shuffle.isChoicePermutation(row)), true);
+  is('문항이 0개면 빈 배열', shuffle.newChoiceOrder(0), []);
+
+  // 모든 문항이 같은 순서가 되면 한 문항의 정답 자리를 알아낸 사람이 나머지도 알게 된다.
+  let allSame = 0;
+  for (let trial = 0; trial < 200; trial += 1) {
+    const rows = shuffle.newChoiceOrder(5);
+    if (new Set(rows.map((r) => r.join(''))).size === 1) allSame += 1;
+  }
+  is('200번 가운데 다섯 문항이 모두 같은 순서인 경우가 드물다', allSame < 20, true);
+}
+
+group('DB 에서 읽은 choice_order 의 모양을 쓰기 전에 본다');
+{
+  is('1~4의 순열', shuffle.isChoicePermutation([1, 2, 3, 4]), true);
+  is('거꾸로도 순열', shuffle.isChoicePermutation([4, 3, 2, 1]), true);
+  is('중복은 아니다', shuffle.isChoicePermutation([1, 1, 2, 3]), false);
+  is('3칸은 아니다', shuffle.isChoicePermutation([1, 2, 3]), false);
+  is('5칸은 아니다', shuffle.isChoicePermutation([1, 2, 3, 4, 5]), false);
+  is('0은 아니다', shuffle.isChoicePermutation([0, 1, 2, 3]), false);
+  is('소수는 아니다', shuffle.isChoicePermutation([1, 2, 3, 3.5]), false);
+  is('글은 아니다', shuffle.isChoicePermutation(['1', 2, 3, 4]), false);
+  is('배열이 아니면 아니다', shuffle.isChoicePermutation('1234'), false);
+  is('null 은 아니다', shuffle.isChoicePermutation(null), false);
+
+  is('문항 2개짜리', shuffle.isChoiceOrder([[1, 2, 3, 4], [4, 3, 2, 1]], 2), true);
+  is('줄 수가 문항 수와 다르면 아니다', shuffle.isChoiceOrder([[1, 2, 3, 4]], 2), false);
+  is('한 줄이라도 어긋나면 아니다', shuffle.isChoiceOrder([[1, 2, 3, 4], [1, 1, 2, 3]], 2), false);
+  is('문항 0개면 빈 배열만', shuffle.isChoiceOrder([], 0), true);
+  is('null 은 아니다', shuffle.isChoiceOrder(null, 1), false);
+}
+
+group('범위를 벗어난 자리는 조용히 넘기지 않고 터뜨린다');
+{
+  const threw = (fn) => {
+    try {
+      fn();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  is('정상 자리', shuffle.itemAt(['가', '나'], 1), '나');
+  is('음수 자리는 예외', threw(() => shuffle.itemAt(['가'], -1)), true);
+  is('넘는 자리는 예외', threw(() => shuffle.itemAt(['가'], 1)), true);
+  is('소수 자리는 예외', threw(() => shuffle.itemAt(['가', '나'], 0.5)), true);
+  is('빈 배열은 예외', threw(() => shuffle.itemAt([], 0)), true);
+}
+
+/* ====== 제출 결과의 글 (공고 2.6.6) ====== */
+group('제출 결과의 첫 낱말 (공고 2.6.6) — 표가 아니라 DB 값에서 만든다');
+{
+  is('정상 제출은 「제출」로 시작', codes.submittedText(4, 5).startsWith('제출'), true);
+  is('보기', codes.submittedText(4, 5), '제출: 5문항 중 4개 맞음');
+  is('0점도 「제출」로 시작', codes.submittedText(0, 5).startsWith('제출'), true);
+  is('만점도 「제출」로 시작', codes.submittedText(5, 5).startsWith('제출'), true);
+  is('지각은 「지각」으로 시작', codes.lateText(315).startsWith('지각'), true);
+  // 지각은 **막힌 것이 아니다.** 접수하고 0점으로 기록한다(공고 2.2절 5번).
+  is('지각 글이 「막힘」으로 시작하지 않는다', codes.lateText(315).startsWith('막힘'), false);
+  is('이미 낸 뒤의 두 번째 제출은 「막힘」', codes.RESULT_TEXT['blocked-already-submitted'], '막힘: 이미 냈음');
+}
+
+/* ====== 지각 경계가 제출 글과 맞물리는가 (공고 2.2-5) ====== */
+group('지각 경계와 제출 글이 맞물린다 (공고 2.2-5)');
+{
+  // 정확히 300초는 지각이 아니므로 「제출」이고, 301초부터 「지각」이다.
+  const textFor = (elapsed, score, total) =>
+    rules.isLate(elapsed) ? codes.lateText(elapsed) : codes.submittedText(score, total);
+  is('299초 → 제출', textFor(299, 5, 5).startsWith('제출'), true);
+  is('300초 → 제출 (지각이 아니다)', textFor(300, 5, 5).startsWith('제출'), true);
+  is('301초 → 지각', textFor(301, 5, 5).startsWith('지각'), true);
+  is('315초 → 지각 (채점 프로그램의 정상 경로)', textFor(315, 5, 5).startsWith('지각'), true);
 }
 
 console.log(`\n===== 통과 ${pass} · 실패 ${fail} =====`);

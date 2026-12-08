@@ -1,9 +1,18 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
+import { MyAnswers } from '@/app/_components/my-answers';
 import { SetterPanel } from '@/app/_components/setter-panel';
 import { currentViewer } from '@/lib/server/auth';
+import { findMyAttempt, getMyAnswers, type MyAnswersView } from '@/lib/server/attempts';
 import { getContestSummary, getSetterView, type SetterView } from '@/lib/server/queries';
-import { formatSeoul, PHASE_LABEL, revealAt, serverNow } from '@/lib/server/rules';
+import {
+  ATTEMPT_LIMIT_SECONDS,
+  formatSeoul,
+  PHASE_LABEL,
+  revealAt,
+  serverNow,
+} from '@/lib/server/rules';
 import { resultTextOf } from '@/lib/result-codes';
 import { TESTID } from '@/lib/testids';
 
@@ -62,6 +71,47 @@ export default async function ContestPage({
     }
   }
 
+  /**
+   * 응시 칸 (공고 2.6.6항, DESIGN 9.6절).
+   *
+   * - 자기 응시가 **없을 때만** `start-attempt` 를 둔다. 이어 푸는 링크에는 이 표지를
+   *   붙이지 않는다(공고 2.6.6항, DESIGN 7.2절 규칙).
+   * - **자기가 만든 대회에는 두지 않는다.** 공고 2.1절이 금지한 것이고, 공고 2.4절은
+   *   「숨기는 것」도 막은 것으로 본다. 경로도 따로 막는다(그쪽이 본래의 방어다).
+   * - 시작 전·끝난 대회에도 **둔다.** 누르면 `result` 에 「막힘」이 보인다 — 공고 2.4절이
+   *   허락한 세 가지 방식 가운데 하나다. 단추를 때에 따라 없애면 채점 프로그램이 표지를
+   *   찾지 못할 수 있다.
+   */
+  const canAttempt = viewer.state === 'ready' && setterView === null;
+  let myAttempt: { id: string; submitted: boolean } | null = null;
+  if (canAttempt) {
+    try {
+      myAttempt = await findMyAttempt(contest.id, viewer.userId);
+    } catch {
+      myAttempt = null;
+    }
+  }
+
+  /**
+   * 내 답안 (공고 2.3절 2번, 2.6.7항, DESIGN 7.1절).
+   *
+   * DESIGN 7.1절이 「대회 화면의 `my-answers` 와 `/attempts/[id]` 를 **함께** 두고 대회
+   * 화면에 `my-answers-link` 도 둔다」로 정했다. 공고 2.6.7항은 `my-answers-link` 를
+   * 「내 답안이 대회 화면에 **없으면**」 둔다고 적어 **있을 때 링크를 금지하지 않는다**
+   * (순위표의 `leaderboard-link` 와 같은 구조다).
+   *
+   * **제출한 뒤에만** 만든다 — 제출 전에는 보일 답안도 점수도 없고, 동작하지 않는 표지를
+   * 뿌리면 채점 프로그램이 그 기능이 있다고 보고 시험한다(공고 3.2절 5번).
+   */
+  let myAnswers: MyAnswersView | null = null;
+  if (myAttempt?.submitted && viewer.state === 'ready') {
+    try {
+      myAnswers = await getMyAnswers(myAttempt.id, viewer.userId, now);
+    } catch {
+      myAnswers = null;
+    }
+  }
+
   const resultText = resultTextOf(query.result);
 
   return (
@@ -100,9 +150,42 @@ export default async function ContestPage({
         />
       ) : null}
 
+      {canAttempt ? (
+        <section className="card">
+          <h2>응시</h2>
+          {myAttempt === null ? (
+            <>
+              <form method="post" action={`/api/contests/${contest.id}/attempts`}>
+                <button data-testid={TESTID.startAttempt} type="submit">
+                  응시 시작
+                </button>
+              </form>
+              <p className="muted">
+                제한 시간은 {ATTEMPT_LIMIT_SECONDS}초입니다. 한 대회에 한 번만 응시할 수
+                있습니다.
+              </p>
+            </>
+          ) : myAttempt.submitted ? (
+            <p>
+              {/* 이미 제출했다. 이어 풀 수 없으므로 내 답안 화면으로 보낸다. */}
+              <Link href={`/attempts/${myAttempt.id}`} data-testid={TESTID.myAnswersLink}>
+                내 답안
+              </Link>
+            </p>
+          ) : (
+            <p>
+              {/* **이어 푸는 링크에는 `start-attempt` 표지를 붙이지 않는다** (공고 2.6.6항). */}
+              <Link href={`/contests/${contest.id}/attempt`}>이어 풀기</Link>
+            </p>
+          )}
+        </section>
+      ) : null}
+
+      {myAnswers ? <MyAnswers view={myAnswers} /> : null}
+
       <section className="card">
         <h2>아직 만들지 않은 것</h2>
-        <p className="muted">응시와 순위표, AI 초안은 다음 단계에서 이 화면에 들어옵니다.</p>
+        <p className="muted">순위표와 AI 초안은 다음 단계에서 이 화면에 들어옵니다.</p>
       </section>
     </section>
   );
