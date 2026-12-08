@@ -30,6 +30,7 @@ const form = require(path.join(OUT, 'server', 'form.js'));
 const codes = require(path.join(OUT, 'result-codes.js'));
 const shuffle = require(path.join(OUT, 'server', 'shuffle.js'));
 const ranking = require(path.join(OUT, 'ranking.js'));
+const aiDraft = require(path.join(OUT, 'ai-draft.js'));
 
 let pass = 0;
 let fail = 0;
@@ -236,7 +237,13 @@ group('result 표지의 첫 낱말 규약 (공고 2.6.6)');
   for (const [code, text] of Object.entries(codes.RESULT_TEXT)) {
     const startsWith = RESERVED.find((w) => text.startsWith(w));
     if (code.startsWith('blocked-')) is(`${code} 는 「막힘」으로 시작`, startsWith, '막힘');
+    // 「실패」는 **AI 초안 실패에만** 쓴다(공고 2.6.6항, CLAUDE.md 2절). 그래서 코드 이름이
+    // `failed-` 로 시작하는 것과 글이 「실패」로 시작하는 것이 **서로 맞물려야** 한다.
+    else if (code.startsWith('failed-')) is(`${code} 는 「실패」로 시작`, startsWith, '실패');
     else is(`${code} 는 예약 낱말로 시작하지 않음`, startsWith, undefined);
+    if (code.startsWith('failed-')) {
+      is(`${code} 는 손으로 넣는 칸을 안내`, /칸/.test(text), true);
+    }
   }
   is('모르는 코드는 글을 그대로 내보내지 않는다', codes.resultTextOf('<script>'), codes.UNKNOWN_RESULT);
   is('빈 값이면 아무 글도 없다', codes.resultTextOf(undefined), undefined);
@@ -610,6 +617,122 @@ group('rank·score·elapsed 는 숫자다 (공고 2.6.8)');
   is('score 를 글로 바꾸면 단위가 붙지 않는다', String(row.score), '3');
   is('elapsed 를 글로 바꾸면 단위가 붙지 않는다', String(row.elapsed), '125');
 }
+/* ====== H13 AI 응답 검사 (공고 2.5절, 2.6.4항) ====== */
+group('H13 AI 응답은 믿지 않는다 — 검사를 통과한 것만 초안이 된다 (공고 2.5절, DESIGN 12.4)');
+{
+  const ok = {
+    body: '수도는 어디인가',
+    choices: ['가', '나', '다', '라'],
+    correct_choice: 2,
+    criterion: '',
+    evidence: '수도는 서울이다.',
+    evidence_source: '교과서 12쪽',
+  };
+  const only = (over) => aiDraft.toDraft({ ...ok, ...over });
+
+  // ── 통과하는 꼴 ─────────────────────────────────────────────
+  is('바른 초안은 통과', only({}) !== null, true);
+  is('정답 번호가 그대로 온다', only({}).correctChoice, 2);
+  is('선택지 4개가 그대로 온다', only({}).choices, ['가', '나', '다', '라']);
+  is('본문과 선택지의 앞뒤 공백을 뗀다', aiDraft.toDraft({
+    ...ok, body: '  수도는 어디인가 ', choices: [' 가', '나 ', '다', '라'],
+  }), {
+    body: '수도는 어디인가', choices: ['가', '나', '다', '라'], correctChoice: 2,
+    criterion: '', evidence: '수도는 서울이다.', evidenceSource: '교과서 12쪽',
+  });
+  // 모델이 `"2"` 로 돌려주는 일이 흔하다 — 숫자 글자도 받는다.
+  is('정답 번호가 글자 "3" 이어도 받는다', only({ correct_choice: '3' }).correctChoice, 3);
+  is('낙타 이름 correctChoice 도 받는다', aiDraft.toDraft({
+    body: 'ㄱ', choices: ['가', '나', '다', '라'], correctChoice: 4,
+  }).correctChoice, 4);
+  // 기준·근거·출처는 **저장을 막지 않는다.** 그것은 승인 경로가 본다(공고 2.5절 3번).
+  is('근거가 비어도 저장은 된다 (승인에서 막는다)', only({ evidence: '' }) !== null, true);
+  is('기준·출처가 아예 없어도 저장은 된다', aiDraft.toDraft({
+    body: 'ㄱ', choices: ['가', '나', '다', '라'], correct_choice: 1,
+  }), {
+    body: 'ㄱ', choices: ['가', '나', '다', '라'], correctChoice: 1,
+    criterion: '', evidence: '', evidenceSource: '',
+  });
+
+  // ── 막히는 꼴 ───────────────────────────────────────────────
+  is('선택지가 3개면 버린다 (4지선다, 공고 2.2-1)', only({ choices: ['가', '나', '다'] }), null);
+  is('선택지가 5개면 버린다', only({ choices: ['가', '나', '다', '라', '마'] }), null);
+  is('빈 선택지가 있으면 버린다', only({ choices: ['가', '', '다', '라'] }), null);
+  is('공백뿐인 선택지도 버린다', only({ choices: ['가', '  ', '다', '라'] }), null);
+  is('선택지가 글이 아니면 버린다', only({ choices: ['가', 2, '다', '라'] }), null);
+  is('선택지가 배열이 아니면 버린다', only({ choices: '가나다라' }), null);
+  is('본문이 비면 버린다', only({ body: '   ' }), null);
+  is('본문이 없으면 버린다', only({ body: undefined }), null);
+  is('정답 번호 0 은 버린다', only({ correct_choice: 0 }), null);
+  is('정답 번호 5 는 버린다 (1~4, 공고 2.7.3)', only({ correct_choice: 5 }), null);
+  is('정답 번호 2.5 는 버린다', only({ correct_choice: 2.5 }), null);
+  is('정답 번호가 없으면 버린다', only({ correct_choice: undefined }), null);
+  is('정답 번호가 "둘" 이면 버린다', only({ correct_choice: '둘' }), null);
+  is('초안이 글이면 버린다', aiDraft.toDraft('문항 5개'), null);
+  is('초안이 null 이면 버린다', aiDraft.toDraft(null), null);
+  is('초안이 배열이면 버린다', aiDraft.toDraft([ok]), null);
+  // 모델이 승인 여부를 정하지 못한다 — `approved` 는 초안에 아예 없다(DESIGN 12.4 ②).
+  is('모델이 보낸 approved 는 초안에 들어오지 않는다',
+    Object.keys(only({ approved: true })).includes('approved'), false);
+  is('모델이 보낸 id·contest_id 도 들어오지 않는다',
+    Object.keys(only({ id: 'x', contest_id: 'y' })).sort(),
+    ['body', 'choices', 'correctChoice', 'criterion', 'evidence', 'evidenceSource']);
+
+  // ── JSON 꺼내기 ─────────────────────────────────────────────
+  const wrapped = JSON.stringify({ questions: [ok] });
+  is('그냥 JSON', aiDraft.readDrafts(wrapped).length, 1);
+  is('코드 울타리를 떼고 읽는다', aiDraft.readDrafts('```json\n' + wrapped + '\n```').length, 1);
+  is('앞뒤 군말이 붙어도 읽는다', aiDraft.readDrafts('네, 만들었습니다:\n' + wrapped + '\n감사합니다').length, 1);
+  is('배열만 와도 읽는다', aiDraft.readDrafts(JSON.stringify([ok])).length, 1);
+  is('questions 가 아닌 drafts·items 도 읽는다',
+    aiDraft.readDrafts(JSON.stringify({ items: [ok] })).length, 1);
+  is('JSON 이 아니면 빈 배열', aiDraft.readDrafts('초안을 만들 수 없습니다'), []);
+  is('글이 아니면 빈 배열', aiDraft.readDrafts(null), []);
+  is('빈 글이면 빈 배열', aiDraft.readDrafts('   '), []);
+  is('questions 가 배열이 아니면 빈 배열',
+    aiDraft.readDrafts(JSON.stringify({ questions: '없음' })), []);
+  // **쓸 수 있는 것만 저장하고, 하나도 없을 때만 실패다**(DESIGN 16판).
+  const mixed = JSON.stringify({ questions: [ok, { ...ok, choices: ['가'] }, { ...ok, body: '' }, ok] });
+  is('넷 가운데 둘만 쓸 수 있으면 둘을 돌려준다', aiDraft.readDrafts(mixed).length, 2);
+  is('하나도 쓸 수 없으면 빈 배열',
+    aiDraft.readDrafts(JSON.stringify({ questions: [{ body: '' }, { choices: [] }] })), []);
+  // 수가 모자란 것은 실패가 아니고, 많으면 앞에서 자른다.
+  is('기본 수는 5 (공고 2.2-3 의 최소 승인 문항)', aiDraft.DRAFT_COUNT, 5);
+  is('5개보다 많이 오면 5개만 쓴다',
+    aiDraft.readDrafts(JSON.stringify({ questions: [ok, ok, ok, ok, ok, ok, ok] })).length, 5);
+  is('2개만 와도 2개를 쓴다 (수가 모자란 것은 실패가 아니다)',
+    aiDraft.readDrafts(JSON.stringify({ questions: [ok, ok] })).length, 2);
+
+  // ── OpenRouter 응답 모양 ────────────────────────────────────
+  is('choices[0].message.content 를 꺼낸다',
+    aiDraft.readCompletion({ choices: [{ message: { content: '가' } }] }), '가');
+  is('choices 가 비면 null', aiDraft.readCompletion({ choices: [] }), null);
+  is('choices 가 없으면 null', aiDraft.readCompletion({ error: { message: '키가 틀렸다' } }), null);
+  is('응답이 글이면 null', aiDraft.readCompletion('가'), null);
+  is('응답이 null 이면 null', aiDraft.readCompletion(null), null);
+  is('content 가 글이 아니면 null',
+    aiDraft.readCompletion({ choices: [{ message: { content: { text: '가' } } }] }), null);
+
+  // ── 자료 다듬기 ─────────────────────────────────────────────
+  is('자료의 앞뒤 공백을 뗀다', aiDraft.prepareSource('  자료  '), { text: '자료', truncated: false });
+  is('빈 자료는 빈 글', aiDraft.prepareSource('   '), { text: '', truncated: false });
+  const long = 'ㄱ'.repeat(aiDraft.SOURCE_MAX_CHARS + 10);
+  is('상한을 넘으면 자르고 알린다', aiDraft.prepareSource(long).truncated, true);
+  is('자른 길이는 상한과 같다', aiDraft.prepareSource(long).text.length, aiDraft.SOURCE_MAX_CHARS);
+  is('상한과 꼭 같으면 자르지 않는다',
+    aiDraft.prepareSource('ㄱ'.repeat(aiDraft.SOURCE_MAX_CHARS)).truncated, false);
+
+  // ── 프롬프트 ────────────────────────────────────────────────
+  const messages = aiDraft.buildMessages('자료 내용', 5);
+  is('지시와 자료를 따로 보낸다', messages.map((m) => m.role), ['system', 'user']);
+  is('자료는 사용자 몫에만 들어간다', messages[1].content.includes('자료 내용'), true);
+  is('지시에는 자료가 섞이지 않는다', messages[0].content.includes('자료 내용'), false);
+  // 자료를 **데이터로만** 쓰라고 못 박는다. 다만 본래의 방어는 위의 형식 검사다.
+  is('자료 안의 지시를 따르지 말라고 적는다', messages[0].content.includes('따르지 않는다'), true);
+  is('4지선다를 적는다', messages[0].content.includes('정확히 4개'), true);
+  is('근거는 자료에서 그대로 따오라고 적는다', messages[0].content.includes('그대로 따온'), true);
+}
+
 console.log(`\n===== 통과 ${pass} · 실패 ${fail} =====`);
 if (fail) {
   console.log('실패한 것: ' + fails.join(' / '));

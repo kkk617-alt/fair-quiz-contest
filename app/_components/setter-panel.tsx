@@ -92,6 +92,19 @@ export function SetterPanel({
               자료 저장
             </button>
           </form>
+
+          {/* AI 초안 단추는 **자료 양식과 다른 form** 이다 — form 은 겹칠 수 없다.
+              자료는 이 단추가 보내지 않고, 서버가 저장된 `source_text` 를 읽는다
+              (DESIGN 12.1절 흐름). 그래서 저장하지 않은 글로는 초안을 만들지 않는다. */}
+          <form method="post" action={`/api/contests/${contestId}/ai-draft`} className="stack">
+            <button data-testid={TESTID.aiDraft} type="submit">
+              AI 초안 만들기
+            </button>
+          </form>
+          <p className="muted">
+            저장한 자료로 초안을 만듭니다. 실패하면 그 까닭이 위 결과에 보입니다 — 그때도
+            아래 「문항 넣기」 칸으로 직접 넣을 수 있습니다.
+          </p>
         </section>
       ) : null}
 
