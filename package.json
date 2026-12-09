@@ -17,7 +17,8 @@
     "scan:holes": "node tests/scan-holes.cjs",
     "scan:schema": "node tests/scan-schema.cjs",
     "scan:testids": "node tests/scan-testids.cjs",
-    "scan": "npm run scan:keys && npm run scan:holes && npm run scan:schema && npm run scan:testids"
+    "scan": "npm run scan:keys && npm run scan:holes && npm run scan:schema && npm run scan:testids && npm run scan:dbapply",
+    "scan:dbapply": "node tests/scan-dbapply.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
