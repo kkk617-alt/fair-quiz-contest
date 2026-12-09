@@ -25,7 +25,7 @@
 
 | 절 | 줄 | 실행 줄 | 무엇 |
 |---|---|---|---|
-| 0 | 43~65 | 4 | 확장, `qz_internal` 스키마 |
+| 0 | 43~65 | 4 | `qz_internal` 스키마와 그 권한 회수. 〔2026-12-09 고침 — 「확장」으로 적었으나 **`CREATE EXTENSION` 이 한 줄도 없다.** 46~48줄이 `gen_random_uuid()` 가 `pg_catalog` 로 해석되므로 확장을 설치하지 않는다고 적는다〕 |
 | 1 | 66~214 | 89 | 표 5개와 제약 |
 | 2 | 215~231 | 6 | 인덱스 |
 | 3 | 232~767 | 339 | 트리거 함수 T1~T9 + 제출 RPC |
@@ -59,16 +59,27 @@
 > 이 듣는다는 제3자 보고는 있으나 공식 근거가 아니다.
 
 **그래서 추측에 기대지 않는다.** 편집기가 어떻게 보내든 결과가 같아지도록 **직접
-감싼다.** 1부를 붙여 넣기 전에 맨 앞에 `BEGIN;` 한 줄, 맨 뒤에 `COMMIT;` 한 줄을 손으로
-적는다. 그러면 53.2.2.1절의 「`BEGIN` 이 있으면 regular transaction block 이 된다」가
+감싼다.** 1부 앞에 `BEGIN;` 한 줄, 뒤에 `COMMIT;` 한 줄을 붙인다. 그러면 53.2.2.1절의 「`BEGIN` 이 있으면 regular transaction block 이 된다」가
 적용되어 **전부 되거나 전부 안 되는 것이 PostgreSQL 쪽에서 보장된다.**
+
+> **이것은 이미 있는 것을 덧붙이는 것이 아니다.** `db/schema.sql` 에는 트랜잭션 구문이
+> **하나도 없다** — `COMMIT`·`ROLLBACK`·`START TRANSACTION`·`SET TRANSACTION`·`SAVEPOINT`
+> 가 **각 0회**다. 파일에 `BEGIN` 이 10번 나오지만 **전부 PL/pgSQL 함수 본문**
+> (`AS $$ BEGIN … END $$`, 또는 `DECLARE` 뒤)이고 트랜잭션 제어가 아니다. 세미콜론이
+> 붙은 `BEGIN;` 꼴은 **0개**이고, 함수 본문 **밖**의 `BEGIN` 도 **0개**다. `COMMIT` 이
+> 하나도 없으니 트랜잭션 쌍이 있을 수 없다. `npm run scan:dbapply` 가 이 여덟 가지를
+> 매번 다시 세고, 뽑아낸 `part1.sql` 의 최상위 `BEGIN`·`COMMIT` 이 **각각 하나뿐**임도
+> 함께 센다 — 중복이 생기면 그 자리에서 실패로 나온다.
 
 1부에 **트랜잭션 안에서 돌 수 없는 문장이 없음**을 확인했다 —
 `CONCURRENTLY`·`VACUUM`·`CREATE DATABASE`·`CREATE TABLESPACE`·`ALTER SYSTEM`·`REINDEX`·
 `CLUSTER` 가 **전부 0건**이다(`npm run scan:dbapply` 가 매번 다시 센다). 1부의 최상위
 문장은 `CREATE SCHEMA` 1 · `CREATE TABLE` 5 · `CREATE INDEX` 3 · `CREATE OR REPLACE
-FUNCTION` 5 · `CREATE OR REPLACE TRIGGER` 9 · `ALTER TABLE` 5 · `ALTER DEFAULT
+FUNCTION` **10** · `CREATE OR REPLACE TRIGGER` 9 · `ALTER TABLE` 5 · `ALTER DEFAULT
 PRIVILEGES` 3 · `GRANT` 2 · `REVOKE` 8 · `COMMENT ON` 8 뿐이다.
+〔2026-12-09 고침 — `CREATE OR REPLACE FUNCTION` 을 **5** 로 적어 두었는데, 세던 프로그램이
+`$$` 를 **줄 맨 앞에서만** 찾아 20개 가운데 10개만 보았고, 그래서 함수 본문 안의 줄을
+최상위로 세고 함수 절반을 놓쳤다. 실제는 트리거 함수 9개 + RPC 1개 = **10개**다〕
 
 **DDL 이 되돌려지는지**는 PostgreSQL 위키의 「Transactional DDL in PostgreSQL」이 `CREATE
 TABLE` → `ROLLBACK` → 표가 사라지는 예로 보이지만, **매뉴얼 본문에서 그 문장을 찾지는
@@ -90,6 +101,55 @@ SELECT (SELECT count(*) FROM pg_class
 - **그 밖의 어떤 수** → **반쯤 적용됐다.** 더 돌리지 말고 그 수를 적어 제출자에게 알린다.
   임의로 `DROP` 하지 않는다 — 무엇이 남았는지가 원인을 가리는 단서다.
 
+### 0.2 1부의 실행 순서를 다시 대조한 결과 〔2026-12-09〕
+
+`db/schema.sql` 과 줄 단위로 맞대어, **의존관계가 순서를 어기지 않는지** 보았다.
+최상위 문장(함수 본문 밖)은 **220줄**이고, 나머지 267줄은 함수 10개의 본문이다.
+
+| 보아야 할 순서 | 실제 | 판정 |
+|---|---|---|
+| 스키마가 함수보다 먼저 | `CREATE SCHEMA` 56줄 → 첫 함수 254줄 | 맞다 |
+| 스키마 권한 회수가 **함수 생성 전** | `REVOKE ALL ON SCHEMA` 57줄, `ALTER DEFAULT PRIVILEGES` 61줄 → 함수 254줄 | 맞다. `ALTER DEFAULT PRIVILEGES` 는 **앞으로 만들** 함수에만 걸리므로 반드시 먼저여야 한다 |
+| 표가 인덱스보다 먼저 | 표 72~210줄 → 인덱스 219~227줄 | 맞다 |
+| 함수가 트리거보다 먼저 | 9개 모두 정의 줄 < 트리거 줄 (254<777, 280<781, 320<785, 361<789, 384<793, 484<797, 532<801, 551<805, 572<809) | 맞다 |
+| 트리거가 가리키는 함수가 다 있다 | 트리거 9개가 쓰는 함수 9개 전부 정의됨 | 맞다 |
+| 표가 RLS·권한보다 먼저 | 표 72~210줄 → RLS 820줄 → 권한 841줄 | 맞다 |
+| **`REVOKE` 가 `GRANT` 보다 먼저** | 표: 841줄 REVOKE → 853줄 GRANT. 함수: 880·890줄 REVOKE → 892줄 GRANT | 맞다. 뒤바뀌면 방금 준 권한을 거둔다 |
+| 1부가 데이터를 넣지 않는다 | 함수 본문 밖의 `INSERT`·`UPDATE`·`DELETE`·`TRUNCATE`·`COPY` **0건** (732·741줄의 둘은 `qz_submit_attempt` 본문 안이다) | 맞다. 스키마 정의뿐이다 |
+
+**불일치·누락으로 찾아 고친 것** — 0절 설명(「확장」이라 적었으나 `CREATE EXTENSION` 이
+없다), 0단계의 롤 존재 조회 누락(위), 그리고 이 지침서의 검사기가 `$$` 를 **줄 맨 앞만**
+세어 10개로 보던 것(실제 짝은 **20개** = 함수 10개 × 2. `AS $$` 가 줄 끝에 오는 꼴이 있다.
+결론은 같았으나 세는 방법이 틀렸다).
+
+### 0.3 남은 실행 위험 둘 — 중단 기준에 걸려 있다
+
+**가. `service_role` 에 `qz_internal` 의 USAGE·EXECUTE 가 없다**
+
+1부는 `qz_internal` 의 권한을 `PUBLIC`·`anon`·`authenticated` 에서 거두고(57줄),
+함수 EXECUTE 도 거둔다(902줄). **`service_role` 에 주는 줄은 없다** — 909줄에 주석으로만
+있다. `schema.sql` 7-3 이 「막히면 이 한 줄을 더한다」고 적어 둔 자리다.
+
+조사한 것: PostgreSQL 공식 `CREATE TRIGGER` 문서는 **만들 때** 「The user must also have
+EXECUTE privilege on the trigger function」이라고만 적고, 발화 때 다시 검사한다고는
+적지 않는다. pgsql-hackers 의 논의(2023년 Tom Lane 답글 포함)는 **실행 때는 검사하지
+않는다**는 쪽이고, 「run-time 검사를 넣어야 하는가」가 아직 열린 문제라고 적는다.
+그러므로 **트리거는 돌 것으로 본다.** 다만 **공식 문서가 그 문장을 적지는 않았으므로
+확인 전이고, E9 가 그 시험이다.**
+
+`qz_submit_attempt` 본문이 `qz_internal` 을 **한 번도 부르지 않음**을 확인했다. 명시적
+함수 호출은 실행 때 권한을 검사하므로, 만약 불렀다면 이 위험이 제출 경로까지 번졌을
+것이다. 부르지 않으니 위험은 **트리거 발화에만** 갇혀 있다.
+
+막히면 **임의로 `GRANT` 하지 않고** 909줄이 그 답인지 제출자와 함께 판단한다 —
+`service_role` 에 권한을 더하는 것은 접근 제한 설계를 건드리는 일이다(CLAUDE.md 4절).
+
+**나. 880줄이 `public` 의 「모든」 함수에서 EXECUTE 를 거둔다**
+
+우리 함수뿐 아니라 **Supabase 자신의 함수**(`rls_auto_enable()` 등)에도 걸린다. 그래서
+1부 멈춤에 **E18**(로그인이 되는가)과 **E13**(DDL 이 되는가)이 들어 있다. 이 둘이 막히면
+우리 앱만의 문제가 아니므로 되돌리지 말고 알린다. 판정은 **E15**(ACL 전후 비교)로 한다.
+
 ## 1. 실행 순서
 
 ### 0단계 〔적용 전〕 — 1부를 돌리기 **바로 전에**, 같은 SQL 편집기 창에서
@@ -103,6 +163,20 @@ SELECT (SELECT count(*) FROM pg_class
 | **E22 ②** | `SELECT current_user, session_user;` | **`postgres`** | 아니면 표·함수의 기본 권한 전제가 갈린다. 중단하고 알린다 |
 | **E23 ①** | `SELECT proname, proowner::regrole, proacl FROM pg_proc WHERE pronamespace='public'::regnamespace ORDER BY proname;` | 소유자가 전부 `postgres` | 아닌 함수가 있으면 7절의 `REVOKE` 가 그 함수에 걸리지 않는다. **이 출력이 E15 의 「전」 ACL 이다 — 빠뜨리면 E15 를 판정할 수 없다** |
 | **E23 ②** | `SELECT evtname, evtevent, evtowner::regrole, evtenabled FROM pg_event_trigger ORDER BY evtname;` | `ensure_rls` / `ddl_command_end` / `postgres` / 켜짐 | 꺼져 있으면 5절의 `ENABLE ROW LEVEL SECURITY` 가 유일한 방어가 된다. 적어 둔다 |
+
+**TEST-PLAN 에 없는 사전 조회 하나를 더 권한다** 〔2026-12-09 더함 — E군 36건에 더하는 것이
+아니고, 번호도 주지 않는다〕. 1부는 `REVOKE … FROM PUBLIC, anon, authenticated` 와
+`GRANT … TO service_role` 로 **롤 이름 세 개를 전제**한다. 없는 롤을 가리키면 `REVOKE`·
+`GRANT` 는 `ERROR: role "…" does not exist` 로 **실패하고, 명시적 트랜잭션 안이므로 1부가
+통째로 되돌아간다.** Supabase 프로젝트에는 늘 있지만, 1부를 통째로 날리는 것보다 한 줄
+조회가 싸다.
+
+```sql
+SELECT rolname FROM pg_roles
+ WHERE rolname IN ('anon', 'authenticated', 'service_role') ORDER BY rolname;
+```
+
+기대: **세 줄 모두**. 하나라도 없으면 1부를 돌리지 않고 알린다.
 
 > **E22 ② 를 MCP 조회로 대신할 수 없다.** MCP 접속의 `current_user` 는
 > `supabase_read_only_user` 라서, 그 출력을 통과로 적으면 **1부를 돌릴 창과 다른 창을
@@ -120,6 +194,49 @@ SELECT (SELECT count(*) FROM pg_class
 ### 2단계 — **1부 (1~913줄)** 를 `BEGIN;` … `COMMIT;` 로 감싸 돌린다
 
 붙여 넣는 것은 세 덩이다 — `BEGIN;` / 1부 1~913줄 / `COMMIT;`. 까닭은 0.1절에 있다.
+
+**줄을 손으로 세지 않는다.** 아래를 돌리면 `part1.sql` 과 `part2.sql` 을 뽑고, **뽑은
+것이 원본과 같은지 그 자리에서 대조**한다 〔2026-12-09 바꿈 — 그 전에는 「맨 앞에 한 줄을
+손으로 적는다」고만 적었다. 손으로 세면 문장이 잘리거나 2부가 1부에 섞인다〕.
+
+```powershell
+node tests/scan-dbapply.cjs (New-Item -ItemType Directory -Force "$env:TEMP\qz-apply").FullName
+```
+
+**「실패 0건」이 아니면 그 파일을 편집기에 붙여 넣지 않는다.** 대조하는 것:
+
+| | 무엇 |
+|---|---|
+| 글자 단위 | `part1.sql` 의 2~914줄이 원본 1~913줄과 **sha256 까지 같다** |
+| 겹침 | 최상위 `BEGIN` **1개** · `COMMIT` **1개** · `ROLLBACK` 0개, 각각 맨 앞·맨 뒤 |
+| 본문 보존 | 함수 본문 안의 `BEGIN` **10개**와 `$$` **20개**가 그대로다 |
+| 섞임 | 2부에 `$$` 가 없고, 실행 5줄이 모두 `FORCE ROW LEVEL SECURITY` 다 |
+| 빠뜨림 | 1부 487 + 2부 5 = 원본 실행 줄 **492** 와 같다 |
+
+폴더를 주지 않으면 임시 폴더에 쓴다. 뽑은 파일은 **저장소에 넣지 않는다** — `db/schema.sql`
+하나가 단일 출처이고, 뽑은 것은 언제든 다시 만들 수 있다.
+
+#### 편집기로 옮기는 법 — **반드시 `-Encoding utf8`** 〔2026-12-09 더함〕
+
+뽑은 파일은 **UTF-8(BOM 없음) · LF** 이다. 아래 한 줄이 파일을 그대로 클립보드에 넣는다.
+SQL Editor 에서 `Ctrl+V` 로 붙여 넣는다.
+
+```powershell
+Get-Content "$env:TEMP\qz-apply\part1.sql" -Raw -Encoding utf8 | Set-Clipboard
+```
+
+확인한 것: 파일 36,727자 = 클립보드 36,727자, 글자 단위로 같고 끝이 `COMMIT;` 이다.
+
+> **`-Encoding utf8` 을 빼면 SQL 이 깨진다.** Windows PowerShell 5.1 은 BOM 없는 UTF-8 을
+> 시스템 ANSI 코드쪽(한국어는 cp949)으로 읽는다. cp949 는 두 바이트 글자꼴이어서 **선행
+> 바이트가 뒤따르는 `0x0A`(줄바꿈)를 제 짝으로 삼켜 버린다.** 그래서 915줄이 **747줄로
+> 줄고**, 맨 끝의 `COMMIT;` 이 **바로 앞 `--` 주석 줄에 들러붙어 주석이 된다.** 실제로
+> 그렇게 읽혔다 — 끝 줄이 `-- ▲▲▲ 1부 끝 ▲▲▲COMMIT;` 한 줄로 나왔다. **그 상태로 붙여
+> 넣으면 트랜잭션이 닫히지 않고**, 삼켜진 줄바꿈마다 그다음 실제 문장도 주석이 된다.
+> 파일을 편집기(VS Code·메모장)로 열어 복사하는 것은 괜찮다 — 둘 다 UTF-8 로 읽는다.
+
+> **줄 수를 `Measure-Object -Line` 으로 세지 않는다.** 그것은 **빈 줄을 세지 않아서**
+> 915줄을 801로 말한다(빈 줄 114). `(Get-Content … -Encoding utf8).Count` 를 쓴다.
 
 | | 예상 | 어긋나면 |
 |---|---|---|
@@ -196,6 +313,22 @@ DESIGN 5.2절 주의 2 가 정한 멈춤이다. **여섯이 지나가기 전에 
 | 시험 | 예상 | 실패하면 |
 |---|---|---|
 | **E11** | 2부를 돌린 뒤 **E1 을 다시** 돌려 서버가 여전히 읽고 쓴다 | **막히면 적용하지 않고**(2부를 되돌리고) 그 사실을 DESIGN 에 적는다. **임의로 정책을 만들지 않는다** |
+
+**2부는 `BEGIN;` 로 감싸지 않는다.** 감싸면 커밋 전에 E11 을 볼 수 없다 — E11 은 앱·MCP
+라는 **다른 접속**에서 보는 것이고, 커밋하지 않은 `FORCE RLS` 는 그 접속에 보이지 않는다.
+5줄뿐이고 서로 독립이므로 그대로 돌린다. **막혔을 때 되돌리는 명령은 이것이다** 〔2026-12-09
+더함 — 그 전에는 「2부를 되돌리고」라고만 적고 명령을 적지 않았다〕:
+
+```sql
+ALTER TABLE public.qz_profiles  NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.qz_contests  NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.qz_questions NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.qz_attempts  NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.qz_responses NO FORCE ROW LEVEL SECURITY;
+```
+
+되돌린 뒤 E1 을 한 번 더 돌려 **1부 상태로 돌아왔음을 확인**하고, 그 사실을 DESIGN
+5.8.3절 가정 2-보강과 TEST-PLAN E11 에 적는다. 정책을 만들어 메우지 않는다.
 
 > 왜 맨 마지막인가: DESIGN 5.2절 주의 2 — 「FORCE RLS 는 맨 마지막에. 그 앞에 서버가
 > 정상으로 읽고 쓰는 것을 확인해야, 막혔을 때 원인이 이 한 줄임을 알 수 있다.」

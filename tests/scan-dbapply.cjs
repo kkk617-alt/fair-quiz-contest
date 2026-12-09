@@ -227,5 +227,214 @@ for (const L of arows) {
 t(rowOk === 9, `단계 9줄에서 이름 수와 적은 수가 맞는다 (${rowOk}줄)`);
 t(nameTotal === 36, `배정된 이름이 36개 (${nameTotal}개)`);
 t(new Set(allSeen).size === 36, `서로 다른 이름이 36개 (${new Set(allSeen).size}개)`);
+
+// ── ⑫ 1부의 의존관계 — 순서가 어긋나지 않는가 ────────────
+console.log('(12) 1부 실행 순서의 의존관계');
+const NL2 = String.fromCharCode(10);
+const DQ = '$' + '$';
+const src = sql.join(NL2);
+const lineOf = (needle) => { const k = sql.findIndex((L) => L.includes(needle)); return k < 0 ? null : k + 1; };
+
+// 함수 본문 안·밖을 $$ 누적으로 가린다 (줄 맨 앞만 세면 틀린다 — v3 까지의 결함)
+const inBody = [];
+let acc = 0;
+for (const L of sql) { inBody.push(acc % 2 === 1); acc += (L.split(DQ).length - 1); }
+const allDQ = src.split(DQ).length - 1;
+const dqIn1 = sql.slice(0, 913).join(NL2).split(DQ).length - 1;
+t(allDQ === 20, `$$ 가 모두 20개다 — 함수 10개 x 2 (${allDQ}개)`);
+t(allDQ % 2 === 0, '$$ 가 짝을 맞춘다');
+t(dqIn1 === 20, `$$ 20개가 모두 1부 안이다 (${dqIn1}개)`);
+t(sql.filter((L) => L.startsWith(DQ)).length === 10,
+  '줄 맨 앞의 $$ 는 10개뿐이다 — 이것으로 짝을 세면 틀린다');
+
+// 1부가 데이터를 넣지 않는다
+const topLines = sql.slice(0, 913)
+  .map((L, i) => ({ n: i + 1, t: L.trim(), body: inBody[i] }))
+  .filter((x) => x.t && !x.t.startsWith('--') && !x.body);
+t(topLines.length === 220, `함수 본문 밖의 실행 줄이 220개 (${topLines.length}개)`);
+const dml = topLines.filter((x) => /^(INSERT|UPDATE|DELETE|TRUNCATE|COPY)\b/i.test(x.t));
+t(dml.length === 0, `함수 본문 밖의 데이터 변경 문장이 0건 (${dml.length}건)`);
+t(/INSERT INTO public\.qz_responses/.test(src), 'INSERT 는 qz_submit_attempt 본문 안에 있다');
+
+// 순서 의존
+const deps = [
+  ['CREATE SCHEMA IF NOT EXISTS qz_internal', 'CREATE OR REPLACE FUNCTION qz_internal.t1', '스키마가 함수보다 먼저'],
+  ['REVOKE ALL ON SCHEMA qz_internal', 'CREATE OR REPLACE FUNCTION qz_internal.t1', '스키마 권한 회수가 함수 생성 전'],
+  ['ALTER DEFAULT PRIVILEGES IN SCHEMA qz_internal', 'CREATE OR REPLACE FUNCTION qz_internal.t1', '기본 EXECUTE 회수가 함수 생성 전'],
+  ['CREATE TABLE public.qz_profiles', 'CREATE INDEX', '표가 인덱스보다 먼저'],
+  ['CREATE TABLE public.qz_profiles', 'ALTER TABLE public.qz_profiles  ENABLE ROW LEVEL SECURITY', '표가 RLS 보다 먼저'],
+  ['REVOKE ALL ON public.qz_profiles', 'GRANT SELECT, INSERT, UPDATE, DELETE', '표의 REVOKE 가 GRANT 보다 먼저'],
+  ['REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public', 'GRANT EXECUTE ON FUNCTION public.qz_submit_attempt', '함수의 REVOKE 가 GRANT 보다 먼저'],
+];
+for (const [a, b, label] of deps) {
+  const la = lineOf(a); const lb = lineOf(b);
+  t(la !== null && lb !== null && la < lb, `${label} (${la} < ${lb})`);
+}
+
+// 트리거 9개: 함수가 먼저 정의되고, 가리키는 함수가 다 있다
+const defined = [...src.matchAll(/CREATE OR REPLACE FUNCTION ([a-z_]+\.[a-z0-9_]+)/g)].map((m) => m[1]);
+const used = [...src.matchAll(/EXECUTE FUNCTION ([a-z_]+\.[a-z0-9_]+)\(\)/g)].map((m) => m[1]);
+t(defined.length === 10, `함수 10개가 정의된다 (${defined.length}개)`);
+t(used.length === 9, `트리거가 쓰는 함수가 9개 (${used.length}개)`);
+t(used.every((u) => defined.includes(u)),
+  `트리거가 가리키는 함수가 다 정의됐다 → ${JSON.stringify(used.filter((u) => !defined.includes(u)))}`);
+for (const u of used) {
+  const d = lineOf(`CREATE OR REPLACE FUNCTION ${u}`);
+  const g = lineOf(`EXECUTE FUNCTION ${u}()`);
+  t(d < g, `${u.replace('qz_internal.', '')} 정의 ${d}줄 < 트리거 ${g}줄`);
+}
+
+// RPC 가 qz_internal 을 부르지 않는다 (명시적 호출은 실행 때 권한을 검사한다)
+const rpcStart = lineOf('CREATE OR REPLACE FUNCTION public.qz_submit_attempt');
+const rpcEnd = lineOf('COMMENT ON FUNCTION public.qz_submit_attempt');
+const rpcBody = sql.slice(rpcStart - 1, rpcEnd).join(NL2);
+t(rpcStart < rpcEnd, `RPC 본문 범위가 잡힌다 (${rpcStart}~${rpcEnd}줄)`);
+t(!rpcBody.includes('qz_internal'),
+  'qz_submit_attempt 본문이 qz_internal 을 부르지 않는다 — 위험이 트리거 발화에만 갇힌다');
+
+// ── ⑬ 새로 적은 위험·고침이 문서에 남았는가 ──────────────
+console.log('(13) 위험과 고침의 기록');
+t(doc.includes('### 0.2'), '0.2절(순서 대조 결과)이 있다');
+t(doc.includes('### 0.3'), '0.3절(남은 실행 위험)이 있다');
+t(doc.includes('CREATE EXTENSION') && doc.includes('한 줄도 없다'),
+  '0절에 CREATE EXTENSION 이 없다는 고침이 있다');
+t(sql.filter((L) => /^\s*CREATE EXTENSION/i.test(L)).length === 0,
+  'schema.sql 에 실제로 CREATE EXTENSION 이 0줄이다');
+t(doc.includes('pg_roles'), '0단계에 롤 존재 조회를 더했다');
+t(doc.includes('E군 36건에 더하는 것이') && doc.includes('번호도 주지 않는다'),
+  '그 조회가 E군 36건을 늘리지 않음을 밝혔다');
+t(doc.includes('실제 짝은') && doc.includes('20개'), '$$ 를 잘못 세던 것을 적었다');
+t(doc.includes('run-time') || doc.includes('실행 때는 검사하지'),
+  '트리거 발화 때 권한을 다시 검사하지 않는다는 조사 결과를 적었다');
+t(doc.includes('공식 문서가 그 문장을 적지는 않았으므로'), '그것이 확인 전임을 밝혔다');
+t(doc.includes('909줄'), '막혔을 때의 답(909줄 주석)을 가리켰다');
+
+// ── ⑭ 1부·2부를 실제로 뽑아 원본과 대조한다 ──────────────
+// 폴더를 주면 거기에 쓰고, 안 주면 임시 폴더에 쓴다:
+//   node tests/scan-dbapply.cjs <내보낼 폴더>
+console.log('(14) part1.sql·part2.sql 추출 대조');
+const os = require('node:os');
+const pathMod = require('node:path');
+const crypto = require('node:crypto');
+const outDir = process.argv[2] || fs.mkdtempSync(pathMod.join(os.tmpdir(), 'qzpart-'));
+const sha16 = (x) => crypto.createHash('sha256').update(x, 'utf8').digest('hex').slice(0, 16);
+
+const flags = (ls) => { const o = []; let a = 0; for (const L of ls) { o.push(a % 2 === 1); a += L.split(DQ).length - 1; } return o; };
+const execs = (ls) => ls.filter((L) => L.trim() && !L.trim().startsWith('--'));
+const txns = (ls) => { const f = flags(ls); return ls
+  .map((L, i) => ({ n: i + 1, t: L.trim().toUpperCase(), b: f[i] }))
+  .filter((x) => !x.b && /^(BEGIN|COMMIT|ROLLBACK|START TRANSACTION|SAVEPOINT)\b/.test(x.t)); };
+
+// 원본에 트랜잭션 구문이 없다 — 그래서 감싸는 것이 중복이 아니다
+const rawUp = sql.join(NL2).toUpperCase();
+for (const w of ['COMMIT', 'ROLLBACK', 'START TRANSACTION', 'SET TRANSACTION', 'SAVEPOINT']) {
+  const n = (rawUp.match(new RegExp(w, 'g')) || []).length;
+  t(n === 0, `원본에 ${w} 가 0회 (${n}회)`);
+}
+const srcF = flags(sql);
+t(sql.filter((L) => /^BEGIN;?$/i.test(L.trim())).length === 10, 'BEGIN 줄 10개 — 함수 10개의 본문');
+t(sql.filter((L, i) => /^BEGIN;?$/i.test(L.trim()) && !srcF[i]).length === 0,
+  '함수 본문 밖의 BEGIN 이 0개 — 원본에 트랜잭션 구문이 없다');
+t(sql.filter((L) => /^BEGIN;$/i.test(L.trim())).length === 0, '세미콜론 붙은 BEGIN; 이 0개');
+t(txns(sql).length === 0, `원본 최상위에 트랜잭션 문장이 0개 (${txns(sql).length}개)`);
+
+// 1부를 뽑는다
+const body1 = sql.slice(0, 913);
+const gen1 = ['BEGIN;', ...body1, 'COMMIT;'].join(NL2) + NL2;
+const g1 = pathMod.join(outDir, 'part1.sql');
+fs.writeFileSync(g1, gen1, 'utf8');
+const got1 = fs.readFileSync(g1, 'utf8').split(NL2);
+if (got1[got1.length - 1] === '') got1.pop();
+t(got1.length === 915, `part1.sql 이 913 + 2 = 915줄 (${got1.length}줄)`);
+t(got1[0] === 'BEGIN;', `첫 줄이 BEGIN; (${JSON.stringify(got1[0])})`);
+t(got1[914] === 'COMMIT;', `끝 줄이 COMMIT; (${JSON.stringify(got1[914])})`);
+const innerTxt = got1.slice(1, 914).join(NL2);
+const origTxt = body1.join(NL2);
+t(innerTxt === origTxt, `감싼 안쪽이 원본 1~913줄과 글자 단위로 같다 (sha ${sha16(innerTxt)} = ${sha16(origTxt)})`);
+let diffAt = -1;
+for (let i = 0; i < body1.length; i += 1) if (got1[i + 1] !== body1[i]) { diffAt = i + 1; break; }
+t(diffAt === -1, `달라지는 줄이 없다 (${diffAt === -1 ? '없음' : diffAt + '줄'})`);
+
+// BEGIN·COMMIT 이 각각 한 번씩
+const tx1 = txns(got1);
+t(tx1.filter((x) => x.t.startsWith('BEGIN')).length === 1,
+  `최상위 BEGIN 이 1개 (${tx1.filter((x) => x.t.startsWith('BEGIN')).length}개)`);
+t(tx1.filter((x) => x.t.startsWith('COMMIT')).length === 1,
+  `최상위 COMMIT 이 1개 (${tx1.filter((x) => x.t.startsWith('COMMIT')).length}개)`);
+t(tx1.length === 2, `최상위 트랜잭션 문장이 둘뿐 → ${JSON.stringify(tx1.map((x) => x.n + ':' + x.t))}`);
+t(tx1[0].n === 1 && tx1[1].n === 915, 'BEGIN 이 맨 앞, COMMIT 이 맨 뒤다');
+const f1 = flags(got1);
+t(got1.filter((L, i) => /^BEGIN;?$/i.test(L.trim()) && f1[i]).length === 10,
+  '함수 본문 안의 BEGIN 10개가 그대로다');
+t((gen1.match(/\$\$/g) || []).length === 20, '$$ 가 20개 그대로다');
+
+// 2부
+const body2 = sql.slice(933, 950);
+const gen2 = body2.join(NL2) + NL2;
+const g2 = pathMod.join(outDir, 'part2.sql');
+fs.writeFileSync(g2, gen2, 'utf8');
+t(txns(body2).length === 0, '2부에 트랜잭션 문장이 없다 — 감싸지 않는다');
+t(execs(body2).length === 5, `2부 실행 줄이 5개 (${execs(body2).length}개)`);
+t(execs(body2).every((L) => /FORCE ROW LEVEL SECURITY;$/.test(L.trim())),
+  '2부 다섯 줄이 모두 FORCE ROW LEVEL SECURITY 다');
+t(!gen2.includes(DQ), '2부에 $$ 가 없다 — 함수 본문이 섞이지 않았다');
+
+// 빠뜨린 실행 줄이 없다
+t(execs(sql).length === 492, `원본 실행 줄 492개 (${execs(sql).length}개)`);
+t(execs(body1).length + execs(body2).length === execs(sql).length,
+  `1부 ${execs(body1).length} + 2부 ${execs(body2).length} = 원본과 같다`);
+console.log(`       내보낸 곳: ${g1}`);
+console.log(`                  ${g2}`);
+
+// ── ⑮ 지침서의 문장 종류 개수가 실제와 맞는가 ────────────
+// 왜 — 예전에 `CREATE OR REPLACE FUNCTION` 을 5 로 적었다. $$ 를 줄 맨 앞에서만 찾아
+//      함수 본문 안의 줄을 최상위로 세고 함수 절반을 놓친 탓이다.
+console.log('(15) 지침서의 최상위 문장 종류 개수');
+const kinds = {
+  'CREATE SCHEMA': 1, 'CREATE TABLE': 5, 'CREATE INDEX': 3,
+  'CREATE OR REPLACE FUNCTION': 10, 'CREATE OR REPLACE TRIGGER': 9,
+  'ALTER TABLE': 5, 'ALTER DEFAULT PRIVILEGES': 3,
+  GRANT: 2, REVOKE: 8, 'COMMENT ON': 8,
+};
+const f15 = flags(sql);
+const top15 = sql.slice(0, 913)
+  .map((L, i) => ({ t: L.trim(), b: f15[i] }))
+  .filter((x) => x.t && !x.t.startsWith('--') && !x.b)
+  .map((x) => x.t);
+for (const [k, want] of Object.entries(kinds)) {
+  const got = top15.filter((L) => L.toUpperCase().startsWith(k)).length;
+  t(got === want, `${k} 가 ${want}개 (실제 ${got}개)`);
+  const flat = doc.split(String.fromCharCode(10)).join(' ');
+  const at = flat.indexOf('`' + k + '`');
+  const win = at < 0 ? '' : flat.slice(at + k.length + 2, at + k.length + 18);
+  const inDoc = at >= 0 && win.replace(/[^0-9]/g, ' ').trim().split(' ')[0] === String(want);
+  t(inDoc, `지침서도 ${k} 를 ${want} 로 적는다`);
+}
+t(top15.filter((L) => L.toUpperCase().startsWith('CREATE OR REPLACE FUNCTION')).length
+  === sql.filter((L) => L.trim().startsWith('CREATE OR REPLACE FUNCTION')).length,
+  '최상위로 센 함수 수가 파일 전체의 함수 수와 같다');
+t(!doc.split(String.fromCharCode(10)).join(' ').includes('REPLACE FUNCTION` 5 '),
+  '지침서에 「FUNCTION 5」가 남아 있지 않다');
+t(doc.includes('20개 가운데 10개만 보았고'), '왜 5 로 잘못 적었는지 까닭을 남겼다');
+
+// ── ⑯ 뽑은 파일의 바이트 꼴 ──────────────────────────────
+// 왜 — PowerShell 5.1 이 BOM 없는 UTF-8 을 cp949 로 읽으면 선행 바이트가 0x0A 를 삼켜
+//      COMMIT; 이 앞 주석에 들러붙는다. 그래서 LF·BOM·끝 줄을 못 박아 둔다.
+console.log('(16) 뽑은 part1.sql 의 바이트 꼴');
+const buf = fs.readFileSync(g1);
+const cnt = (n) => { let k = 0; for (const b of buf) if (b === n) k += 1; return k; };
+t(cnt(10) === 915, `LF 가 915개 (${cnt(10)}개)`);
+t(cnt(13) === 0, `CR 가 0개 — 순수 LF (${cnt(13)}개)`);
+t(!(buf[0] === 0xEF && buf[1] === 0xBB && buf[2] === 0xBF), 'BOM 이 없다');
+t(buf.toString('utf8').endsWith('COMMIT;' + NL2), '파일이 COMMIT; 과 줄바꿈으로 끝난다');
+t(buf.toString('utf8').startsWith('BEGIN;' + NL2), '파일이 BEGIN; 과 줄바꿈으로 시작한다');
+const txt16 = buf.toString('utf8').split(NL2);
+if (txt16[txt16.length - 1] === '') txt16.pop();
+t(txt16.filter((L) => L.trim() === '').length === 114,
+  `빈 줄이 114개 — Measure-Object -Line 이 801 이라 하는 까닭 (${txt16.filter((L) => L.trim() === '').length}개)`);
+t(doc.includes('-Encoding utf8'), '지침서가 -Encoding utf8 을 적는다');
+t(doc.includes('cp949') && doc.includes('삼켜'), 'cp949 가 줄바꿈을 삼키는 것을 적었다');
+t(doc.includes('Set-Clipboard'), '클립보드로 옮기는 법을 적었다');
+t(doc.includes('빈 줄을 세지 않아서'), 'Measure-Object -Line 의 함정을 적었다');
 console.log(`\n===== DB-APPLY 대조 — 실패 ${fails}건 =====`);
 process.exit(fails ? 1 : 0);
