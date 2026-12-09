@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { formText } from '@/lib/server/form';
-import { requireRole } from '@/lib/server/guards';
+import { codeOf, requireRole } from '@/lib/server/guards';
 import {
   isContestLengthOk,
   isFutureStart,
@@ -80,8 +80,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       new URL(`/contests/${data.id}?result=contest-created`, request.url),
       303,
     );
-  } catch {
-    // 로그인하지 않았거나 역할이 맞지 않다. 없는 것과 권한 없는 것을 구별해 답하지 않는다.
-    return back(request, 'blocked-role');
+  } catch (cause) {
+    // 로그인하지 않았거나 역할이 맞지 않다 → 가드가 담아 온 코드(`blocked-login`·
+    // `blocked-role`)를 그대로 쓴다. 둘 다 「막힘」이므로 없는 것과 권한 없는 것을
+    // 구별해 답하는 것이 아니다.
+    //
+    // **기본값은 `'errored'`** 다 〔2026-12-08 바로잡음, 고치기 전 판은 커밋 `2ef4ab5`〕.
+    // 그 전에는 `catch {}` 가 **모든** 예외를 「막힘: 출제자만 대회를 열 수 있습니다」로
+    // 적어, 환경 변수가 없거나 DB 를 읽지 못한 것도 **규칙이 막은 것처럼** 보였다
+    // (공고 2.4절·2.6.6항, DESIGN 13판 ①과 같은 종류).
+    return back(request, codeOf(cause, 'errored'));
   }
 }

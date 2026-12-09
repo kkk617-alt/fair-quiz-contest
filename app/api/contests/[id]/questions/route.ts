@@ -83,6 +83,10 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
 
     return back(request, contestId, 'question-saved');
   } catch (cause) {
-    return back(request, id, codeOf(cause, 'blocked-not-owner'));
+    // 기본값은 `'errored'` 다 〔2026-12-08 바로잡음, 고치기 전 판은 커밋 `2ef4ab5`〕.
+    // 모든 가드는 코드를 담은 GuardError 를 던지므로(`lib/server/guards.ts` 의 `blockedAs`),
+    // 기본값으로 떨어지는 것은 **GuardError 가 아닌 예외**뿐이다. 그것은 규칙이 막은 것이
+    // 아니므로 「막힘」으로 적지 않는다(공고 2.4절·2.6.6항, DESIGN 13판 ①과 같은 종류).
+    return back(request, id, codeOf(cause, 'errored'));
   }
 }

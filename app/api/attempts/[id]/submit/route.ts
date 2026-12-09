@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { getAttemptRecord, type AttemptRecord } from '@/lib/server/attempts';
 import { formText } from '@/lib/server/form';
-import { BLOCKED, requireProfile } from '@/lib/server/guards';
+import { BLOCKED, codeOf, ERRORED, requireProfile, statusOf } from '@/lib/server/guards';
 import { originalChoice } from '@/lib/server/shuffle';
 import type { ResultCode } from '@/lib/result-codes';
 
@@ -43,7 +43,23 @@ function back(request: NextRequest, contestId: string, code?: ResultCode): NextR
  * 알려 주는 셈이 된다. 그래서 주소를 만들지 않고 글로만 답한다(DESIGN 8.2절 공통 규칙).
  */
 function refused(status: number): NextResponse {
-  return new NextResponse(`${BLOCKED}: 제출할 수 있는 응시가 아니다\n`, {
+  return plain(`${BLOCKED}: 제출할 수 있는 응시가 아니다\n`, status);
+}
+
+/**
+ * **규칙이 막은 것이 아닌** 실패 〔2026-12-08 더함, 고치기 전 판은 커밋 `2ef4ab5`〕.
+ *
+ * 그 전에는 환경 변수를 읽지 못한 것과 DB 를 읽지 못한 것까지 `refused()` 가 답해
+ * **「막힘」으로 보였다.** 공고 2.4절의 「막힘」은 규칙이 막았다는 뜻이고 2.6.6항이 첫
+ * 낱말을 정한 낱말이다(CLAUDE.md 2절, DESIGN 13판 ①과 같은 종류). 그래서 예약된 네
+ * 낱말로 시작하지 않는 글을 쓴다. 까닭은 자세히 적지 않는다(DESIGN 14절).
+ */
+function serverFailed(status: number): NextResponse {
+  return plain(`${ERRORED} — 잠시 뒤 다시 시도해 주세요\n`, status);
+}
+
+function plain(body: string, status: number): NextResponse {
+  return new NextResponse(body, {
     status,
     headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
   });
@@ -86,7 +102,10 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
   let db: Awaited<ReturnType<typeof requireProfile>>['db'];
   try {
     ({ userId, db } = await requireProfile());
-  } catch {
+  } catch (cause) {
+    // 로그인하지 않았으면 「막힘」, 환경 변수·DB 를 읽지 못했으면 **「막힘」이 아니다.**
+    // `requireProfile` 은 두 경우를 코드로 가려 던진다(`blocked-login` / `errored`).
+    if (codeOf(cause, 'errored') === 'errored') return serverFailed(statusOf(cause));
     return refused(401);
   }
 
@@ -94,7 +113,8 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
   try {
     attempt = await getAttemptRecord(id, userId);
   } catch {
-    return refused(500);
+    // 읽지 못한 것은 규칙이 막은 것이 아니다.
+    return serverFailed(500);
   }
   if (!attempt) return refused(403);
 

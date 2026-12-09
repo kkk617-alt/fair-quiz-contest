@@ -68,11 +68,6 @@ export class GuardError extends Error {
   }
 }
 
-export function blocked(detail: string, status = 403): GuardError {
-  return new GuardError(`${BLOCKED}: ${detail}`, status);
-}
-
-/** `blocked()` 와 같지만 되돌릴 때 쓸 코드를 함께 담는다. */
 /**
  * 소유·존재로 막을 때 쓰는 **단 하나의 글**.
  *
@@ -81,6 +76,20 @@ export function blocked(detail: string, status = 403): GuardError {
  */
 export const NOT_OWNER = '자기 대회가 아니다';
 
+/**
+ * 규칙이 막은 것. **모든 가드는 이 함수로만 「막힘」을 던진다**
+ * 〔2026-12-08 바로잡음, 고치기 전 판은 커밋 `2ef4ab5`〕.
+ *
+ * 그 전에는 코드를 담지 않는 `blocked(detail, status)` 도 함께 있었다. 코드 없는
+ * GuardError 가 있으면 경로가 `codeOf(cause, '어떤 blocked-…')` 처럼 **되돌림 기본값을
+ * 「막힘」으로 두어야** 했고, 그 기본값은 **GuardError 가 아닌 예외**(환경 변수가 없을 때의
+ * `ConfigError` 등)에도 똑같이 쓰여 **서버 사정이 화면에 「막힘」으로 보였다.** 공고 2.4절의
+ * 「막힘」은 규칙이 막았다는 뜻이고 2.6.6항이 첫 낱말을 정한 낱말이다(CLAUDE.md 2절).
+ *
+ * 코드 없는 꼴을 **없앴으므로** 규약이 하나다 — 모든 GuardError 는 코드를 갖고, 경로의
+ * `codeOf(cause, …)` 기본값은 **전부 `'errored'`** 다. 기본값으로 떨어지는 것은 GuardError
+ * 가 아닌 예외뿐이고, 그것은 규칙이 막은 것이 아니다.
+ */
 export function blockedAs(code: ResultCode, detail: string, status = 403): GuardError {
   return new GuardError(`${BLOCKED}: ${detail}`, status, code);
 }
@@ -90,7 +99,14 @@ export function returnToOf(cause: unknown): string | null {
   return cause instanceof GuardError && cause.returnTo ? cause.returnTo : null;
 }
 
-/** 예외에서 되돌릴 코드를 꺼낸다. 코드가 없는 예외는 `fallback` 으로 답한다. */
+/**
+ * 예외에서 되돌릴 코드를 꺼낸다. 코드가 없는 예외는 `fallback` 으로 답한다.
+ *
+ * **모든 GuardError 가 코드를 가지므로**(`blockedAs`·`errored`·`failed` 주석),
+ * `fallback` 으로 떨어지는 것은 **GuardError 가 아닌 예외**뿐이다. 그래서 경로는 기본값에
+ * `'blocked-…'` 를 쓰지 않는다 — 규칙이 막은 것이 아닌 것을 「막힘」으로 적지 않는다
+ * 〔2026-12-08 바로잡음, 고치기 전 판은 커밋 `2ef4ab5`〕.
+ */
 export function codeOf(cause: unknown, fallback: ResultCode = 'errored'): ResultCode {
   return cause instanceof GuardError && cause.code ? cause.code : fallback;
 }
@@ -135,7 +151,7 @@ export async function requireUser(): Promise<UserContext> {
   const viewer = await currentViewer();
 
   if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
-  if (viewer.state === 'anonymous') throw blocked('로그인이 필요하다', 401);
+  if (viewer.state === 'anonymous') throw blockedAs('blocked-login', '로그인이 필요하다', 401);
 
   return { userId: viewer.userId, db: serverDb() };
 }
@@ -166,7 +182,7 @@ export async function requireProfile(): Promise<ProfileContext> {
 /** 로그인 + `role` 이 주어진 값과 같음. 대회 개최가 쓴다(`setter`). */
 export async function requireRole(role: Role): Promise<ProfileContext> {
   const context = await requireProfile();
-  if (context.role !== role) throw blocked('역할이 맞지 않다');
+  if (context.role !== role) throw blockedAs('blocked-role', '역할이 맞지 않다');
   return context;
 }
 
