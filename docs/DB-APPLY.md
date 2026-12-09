@@ -91,13 +91,22 @@ cannot be executed inside a transaction block」이라고만 적는다 — 나�
 ```sql
 ROLLBACK;  -- 오류가 났으면 먼저 이것부터. 이미 닫혔으면 경고만 나고 해롭지 않다
 SELECT (SELECT count(*) FROM pg_class
-         WHERE relname LIKE 'qz\_%' AND relkind = 'r')            AS 표,
+         WHERE left(relname, 3) = 'qz_' AND relkind = 'r')         AS 표,
        (SELECT count(*) FROM pg_proc
          WHERE pronamespace = 'qz_internal'::regnamespace)         AS 함수,
-       (SELECT count(*) FROM pg_namespace WHERE nspname = 'qz_internal') AS 스키마;
+       (SELECT count(*) FROM pg_namespace WHERE nspname = 'qz_internal') AS 스키마,
+       (SELECT count(*) FROM pg_trigger tg
+          JOIN pg_class c ON c.oid = tg.tgrelid
+         WHERE left(c.relname, 3) = 'qz_' AND NOT tg.tgisinternal) AS 트리거;
 ```
 
-- **0 / 0 / 0** → 되돌아갔다. 적용 전 상태 그대로이니 원인을 고친 뒤 1부를 다시 돌린다.
+> **트리거는 반드시 `tgrelid` 로 표에 한정해 센다** 〔2026-12-09 고침 — 그 전에는
+> `pg_trigger WHERE NOT tgisinternal` 만 썼는데, 그것은 **데이터베이스 전체**를 세어
+> `auth`·`storage`·`realtime` 에 있는 Supabase 자신의 트리거까지 넣는다. 실제로 그렇게
+> 세어 **21** 이 나왔고, 우리 것만 세면 **9** 다. 표 조건도 `left(relname, 3) = 'qz_'` 로
+> 바꿨다 — `LIKE 'qz\_%'` 는 백슬래시 처리에 기대므로 덜 또렷하다〕
+
+- **0 / 0 / 0 / 0** → 되돌아갔다. 적용 전 상태 그대로이니 원인을 고친 뒤 1부를 다시 돌린다.
 - **그 밖의 어떤 수** → **반쯤 적용됐다.** 더 돌리지 말고 그 수를 적어 제출자에게 알린다.
   임의로 `DROP` 하지 않는다 — 무엇이 남았는지가 원인을 가리는 단서다.
 
@@ -393,13 +402,14 @@ ALTER TABLE public.qz_responses NO FORCE ROW LEVEL SECURITY;
 
 | | 적용 전 (2026-12-09 현재) | 적용 후 (채울 칸) |
 |---|---|---|
-| `qz_` 표 | **0개** | 5개 |
-| RLS | 해당 없음 | 5개 표에 켜짐, 정책 **0개** |
-| 트리거 함수 | **0개** | `qz_internal` 에 9개 + `public` 에 RPC 1개 |
+| `qz_` 표 | **0개** | **5개** 〔확인함 2026-12-09〕 |
+| RLS | 해당 없음 | 5개 표 모두 `relrowsecurity=true`, 정책 **0개**, `relforcerowsecurity=false`(2부 전) 〔확인함 2026-12-09〕 |
+| 트리거 함수 | **0개** | `qz_internal` 에 9개 + `public` 에 RPC 1개 〔확인함 2026-12-09〕 |
+| 트리거 (표에 붙은 것) | **0개** | **9개** — `qz_profiles` 1 · 나머지 네 표 각 2. **표에 한정해 센다**(DB 전체로 세면 Supabase 것까지 21) 〔확인함 2026-12-09〕 |
 | `public` 함수 | Supabase 자신의 것만 | + `qz_submit_attempt` 1개 |
-| 실행한 쓰기 SQL | **0줄** | 1부 487줄 + 2부 5줄 |
+| 실행한 쓰기 SQL | **0줄** | **1부 487줄 적용됨** 〔2026-12-09, 편집기가 `Success. No rows returned`〕. **2부 5줄은 아직 안 돌렸다** |
 | MCP | `read_only=true` (유지) | 그대로 |
-| E군 | 36건 전부 `☐ 미실행` | 실행한 사람이 고친다 |
+| E군 | 36건 전부 `☐ 미실행` | **E14·E30 `✔ 통과` · E15 `△ 부분` · 나머지 33건 `☐ 미실행`** 〔2026-12-09〕. 증거는 `docs/EVIDENCE-DB.md` |
 
 적용이 끝나면 **`db/schema.sql` 을 실제 DB 에서 내보낸 정의로 다시 만들어 갈아야 한다**
 (DESIGN 4.6절, 공고 2.7.2항). 둘이 어긋나면 **실제 DB 가 기준**이다. 이 파일의 머리말
