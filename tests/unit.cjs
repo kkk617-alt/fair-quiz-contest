@@ -250,8 +250,8 @@ group('result 표지의 첫 낱말 규약 (공고 2.6.6)');
   is('배열로 와도 첫 값만', codes.resultTextOf(['contest-created', 'x']), codes.RESULT_TEXT['contest-created']);
 }
 
-/* ====== 트리거 오류를 원인별로 가린다 (공고 3.3-5) ====== */
-group('트리거가 보낸 오류 글을 원인별로 가린다');
+/* ====== H14 트리거 오류 글을 원인별로 가린다 (TEST-PLAN H14) ====== */
+group('H14 트리거가 보낸 오류 글을 원인별로 가린다 — 규칙이 막은 것만 「막힘」');
 is('T5 조건①', dbErrors.dbErrorCode('T5 조건①: 최상급 표현이 든 문항은'), 'blocked-approve-criterion');
 // 〔2026-12-09 고침〕 T5 조건② 는 **서로 다른 두 가지**다. 그 전 판은 둘을 한 코드로
 // 접어, 근거를 **비운** 문항이 「자료 안에 그대로 들어 있어야 합니다」로 보였다 —
@@ -278,7 +278,6 @@ is('빈 글 → errored', dbErrors.dbErrorCode(''), 'errored');
 is('T2', dbErrors.dbErrorCode('T2: 이미 시작한 대회의 자료는'), 'blocked-started');
 is('연결 실패', dbErrors.dbErrorCode('could not connect to server'), 'errored');
 is('권한 오류', dbErrors.dbErrorCode('permission denied for table qz_questions'), 'errored');
-is('빈 글', dbErrors.dbErrorCode(''), 'errored');
 
 /* ====== 양식에서 글을 꺼낼 때 (DESIGN 8.2 공통 규칙) ====== */
 group('양식 값 읽기 — 글이 아니면 받지 않는다');
@@ -660,6 +659,10 @@ group('H13 AI 응답은 믿지 않는다 — 검사를 통과한 것만 초안�
   is('낙타 이름 correctChoice 도 받는다', aiDraft.toDraft({
     body: 'ㄱ', choices: ['가', '나', '다', '라'], correctChoice: 4,
   }).correctChoice, 4);
+  is('두 이름이 함께 오면 밑줄 꼴이 이긴다 (지시가 요구하는 이름)',
+    only({ correct_choice: 2, correctChoice: 4 }).correctChoice, 2);
+  is('밑줄 꼴이 없을 때만 낙타 이름을 본다',
+    only({ correct_choice: undefined, correctChoice: 4 }).correctChoice, 4);
   // 기준·근거·출처는 **저장을 막지 않는다.** 그것은 승인 경로가 본다(공고 2.5절 3번).
   is('근거가 비어도 저장은 된다 (승인에서 막는다)', only({ evidence: '' }) !== null, true);
   is('기준·출처가 아예 없어도 저장은 된다', aiDraft.toDraft({
@@ -709,6 +712,12 @@ group('H13 AI 응답은 믿지 않는다 — 검사를 통과한 것만 초안�
   // **쓸 수 있는 것만 저장하고, 하나도 없을 때만 실패다**(DESIGN 16판).
   const mixed = JSON.stringify({ questions: [ok, { ...ok, choices: ['가'] }, { ...ok, body: '' }, ok] });
   is('넷 가운데 둘만 쓸 수 있으면 둘을 돌려준다', aiDraft.readDrafts(mixed).length, 2);
+  // TEST-PLAN H13 은 **다섯** 가운데 둘을 적는다(기본 수가 5다). 그 문장을 그대로 받친다.
+  const mixed5 = JSON.stringify({
+    questions: [ok, { ...ok, choices: ['가'] }, { ...ok, body: '' }, { ...ok, correct_choice: 5 }, ok],
+  });
+  is('다섯 가운데 둘만 쓸 수 있으면 둘을 돌려준다 (TEST-PLAN H13)',
+    aiDraft.readDrafts(mixed5).length, 2);
   is('하나도 쓸 수 없으면 빈 배열',
     aiDraft.readDrafts(JSON.stringify({ questions: [{ body: '' }, { choices: [] }] })), []);
   // 수가 모자란 것은 실패가 아니고, 많으면 앞에서 자른다.
