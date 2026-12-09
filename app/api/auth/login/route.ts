@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { routeAuthClient } from '@/lib/server/auth';
 import { ConfigError } from '@/lib/server/errors';
+import { formText } from '@/lib/server/form';
 
 /**
  * `POST /api/auth/login` (DESIGN 8.2절).
@@ -59,8 +60,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
   }
 
-  const email = String(form.get('email') ?? '').trim();
-  const password = String(form.get('password') ?? '');
+  // 〔2026-12-09 고침〕 다른 경로와 같이 `formText()` 를 쓴다. `String(form.get(...))` 은
+  // 파일을 `"[object File]"` 로 바꿔 Auth 로 보냈다 — 새는 것은 없지만 「글이 아닌 값을
+  // 받지 않는다」는 공통 규칙(`lib/server/form.ts` 머리말)에서 빠진 자리였다.
+  const email = (formText(form, 'email') ?? '').trim();
+  const password = formText(form, 'password') ?? '';
 
   if (!email || !password) return redirect(request, '/login?error=missing');
 

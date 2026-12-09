@@ -79,13 +79,19 @@ export default async function AttemptPage({
 
   const resultText = resultFor(query, attempt);
 
+  // **조회를 못 한 것은 「응시가 없다」가 아니다** 〔2026-12-09 더함, 고치기 전 판은 커밋
+  // `f392ab2`〕. `viewer.state === 'error'` 면 위에서 응시 조회를 건너뛰므로 `attempt` 가
+  // `null` 이 되고, 그 전에는 **응시가 있는 사람에게도** 「막힘: 아직 응시를 시작하지
+  // 않았습니다」가 보였다 — 규칙이 막은 것이 아니다(공고 2.4절·2.6.6항).
+  const viewerUnknown = viewer.state === 'error';
+
   // 응시가 없다. 없는 응시와 남의 응시를 구별하지 않는다 — 조회가 둘 다 `null` 로 답한다.
   if (!attempt) {
     return (
       <section className="stack">
         <h1>{contest.title}</h1>
         <p className="result" data-testid={TESTID.result} role="status">
-          {resultText ?? RESULT_TEXT['blocked-no-attempt']}
+          {resultText ?? (viewerUnknown ? RESULT_TEXT.errored : RESULT_TEXT['blocked-no-attempt'])}
         </p>
         <p>
           <Link href={`/contests/${contest.id}`}>대회 화면으로</Link>

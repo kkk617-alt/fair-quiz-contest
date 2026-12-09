@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { getAttemptRecord } from '@/lib/server/attempts';
-import { requireProfile } from '@/lib/server/guards';
+import { requireProfile, statusOf } from '@/lib/server/guards';
 import { ATTEMPT_LIMIT_SECONDS, elapsedSeconds, serverNow } from '@/lib/server/rules';
 
 /**
@@ -50,7 +50,11 @@ export async function GET(_request: NextRequest, { params }: Params): Promise<Ne
       },
       200,
     );
-  } catch {
-    return json({ error: 'not-available' }, 401);
+  } catch (cause) {
+    // **서버 사정을 401(권한 없음)로 답하지 않는다** 〔2026-12-09 더함, 고치기 전 판은
+    // 커밋 `f392ab2`〕. 그 전에는 포괄 `catch` 가 `requireProfile()` 의 `errored`(500)와
+    // DB 오류까지 401 로 적어, 무엇이 막았는지 가릴 수 없었다. 본문 글은 **하나로 둔다** —
+    // 없는 응시와 남의 응시를 구별해 알려 주지 않기 위한 것이고 그것은 그대로다.
+    return json({ error: 'not-available' }, statusOf(cause));
   }
 }

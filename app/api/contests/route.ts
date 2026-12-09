@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { formText } from '@/lib/server/form';
+import { dbErrorCode } from '@/lib/server/db-errors';
 import { codeOf, requireRole } from '@/lib/server/guards';
 import {
   isContestLengthOk,
@@ -72,8 +73,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       .single();
 
     if (error || !data) {
-      // 트리거 T1 이 막은 경우도 여기로 온다. 어느 쪽이 막았는지 글로 구별하지 않는다.
-      return back(request, 'blocked-past-start');
+      // **트리거가 막은 것과 서버 사정을 가른다** 〔2026-12-09 바로잡음, 고치기 전 판은
+      // 커밋 `f392ab2`〕. 그 전에는 **모든** INSERT 실패를 `blocked-past-start` 로 적어,
+      // DB 를 읽지 못한 것·권한 사고·길이 CHECK 위반까지 「막힘: 시작 시각은 지금 이후여야
+      // 합니다」로 보였다 — 규칙이 막은 것이 아닌데 「막힘」이고, 더해 **원인도 틀리게**
+      // 가리킨다(공고 2.4절·2.6.6항·3.3절 5번). 아래 `catch` 를 `'errored'` 로 고치면서
+      // 같은 파일의 이 가지를 남겼던 것이고, 다른 경로는 이미 `dbErrorCode` 를 쓴다.
+      //
+      // `data` 가 없으면서 `error` 도 없는 경우는 글이 없으니 `'errored'` 다.
+      return back(request, error ? dbErrorCode(error.message) : 'errored');
     }
 
     return NextResponse.redirect(

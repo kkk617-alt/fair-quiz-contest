@@ -24,10 +24,17 @@ import { publicSupabaseConfig, serverDb } from './db';
 
 export type Role = 'setter' | 'player';
 
+/**
+ * **`email` 을 담지 않는다** 〔2026-12-09 뺐다, 고치기 전 판은 커밋 `f392ab2`〕. 그 전에는
+ * `no-role`·`ready` 가 이메일을 들고 다녔는데 **읽는 화면이 하나도 없었다**(머리글의
+ * 대체값은 커밋 `d02b8ed` 에서 이미 지웠다). `viewer` 를 클라이언트 컴포넌트에 넘기는
+ * 줄이 하나라도 생기면 RSC 전송값에 이메일이 실리므로(공고 2.3절 4번), 쓰지 않는 값을
+ * 아예 내려보내지 않는다 — 「내려보내지 않은 것은 샐 수 없다」(DESIGN 1절 원칙 3).
+ */
 export type Viewer =
   | { state: 'anonymous' }
-  | { state: 'no-role'; userId: string; email: string | null }
-  | { state: 'ready'; userId: string; email: string | null; role: Role; displayName: string }
+  | { state: 'no-role'; userId: string }
+  | { state: 'ready'; userId: string; role: Role; displayName: string }
   /**
    * 물어보지 못했다. `userId` 가 있으면 **로그인은 확인됐고 역할만 못 읽은 것**이고,
    * `null` 이면 로그인 여부조차 모르는 것이다. 둘을 가려야 화면이 올바르게 결정한다 —
@@ -110,14 +117,13 @@ function isRole(value: unknown): value is Role {
  */
 export const currentViewer = cache(async function currentViewer(): Promise<Viewer> {
   let userId: string;
-  let email: string | null;
 
   try {
     const auth = await readOnlyAuthClient();
     const { data, error } = await auth.auth.getUser();
     if (error || !data.user) return { state: 'anonymous' };
     userId = data.user.id;
-    email = data.user.email ?? null;
+    // 이메일은 **읽지 않는다.** 위 `Viewer` 머리말의 까닭.
   } catch (cause) {
     // 환경 변수가 없거나 Auth 를 부를 수 없었다. 로그인 여부를 **모른다.**
     return { state: 'error', message: messageOf(cause), userId: null };
@@ -131,7 +137,7 @@ export const currentViewer = cache(async function currentViewer(): Promise<Viewe
       .maybeSingle();
 
     if (error) return { state: 'error', message: error.message, userId };
-    if (!data) return { state: 'no-role', userId, email };
+    if (!data) return { state: 'no-role', userId };
     if (!isRole(data.role)) {
       return { state: 'error', message: 'qz_profiles.role 값이 setter·player 가 아니다', userId };
     }
@@ -139,7 +145,6 @@ export const currentViewer = cache(async function currentViewer(): Promise<Viewe
     return {
       state: 'ready',
       userId,
-      email,
       role: data.role,
       displayName: typeof data.display_name === 'string' ? data.display_name : '',
     };

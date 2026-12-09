@@ -12,7 +12,12 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:unit": "tsc -p tsconfig.unit.json && node tests/unit.cjs"
+    "test:unit": "tsc -p tsconfig.unit.json && node tests/unit.cjs",
+    "scan:keys": "node tests/scan-keys.cjs",
+    "scan:holes": "node tests/scan-holes.cjs",
+    "scan:schema": "node tests/scan-schema.cjs",
+    "scan:testids": "node tests/scan-testids.cjs",
+    "scan": "npm run scan:keys && npm run scan:holes && npm run scan:schema && npm run scan:testids"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

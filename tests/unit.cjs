@@ -253,13 +253,28 @@ group('result 표지의 첫 낱말 규약 (공고 2.6.6)');
 /* ====== 트리거 오류를 원인별로 가린다 (공고 3.3-5) ====== */
 group('트리거가 보낸 오류 글을 원인별로 가린다');
 is('T5 조건①', dbErrors.dbErrorCode('T5 조건①: 최상급 표현이 든 문항은'), 'blocked-approve-criterion');
-is('T5 조건② 빈 근거', dbErrors.dbErrorCode('T5 조건②: 근거 문장이 비어 있으면'), 'blocked-approve-evidence-missing');
+// 〔2026-12-09 고침〕 T5 조건② 는 **서로 다른 두 가지**다. 그 전 판은 둘을 한 코드로
+// 접어, 근거를 **비운** 문항이 「자료 안에 그대로 들어 있어야 합니다」로 보였다 —
+// 틀린 원인을 가리키는 증거 화면이 된다(공고 3.3절 5번). 고치기 전 판은 커밋 `f392ab2`.
+is('T5 조건② 빈 근거 → 빈 근거 글', dbErrors.dbErrorCode('T5 조건②: 근거 문장이 비어 있으면 승인할 수 없다 (공고 2.5절 3번)'), 'blocked-approve-evidence-empty');
 is('T5 조건② 자료에 없음', dbErrors.dbErrorCode('T5 조건②: 근거 문장이 대회 자료에 그대로'), 'blocked-approve-evidence-missing');
 is('T5 조건② 자료를 읽지 못함 → 규칙이 아니다', dbErrors.dbErrorCode('T5 조건②: 대회 자료를 읽을 수 없다 (contest_id=x)'), 'errored');
 is('T5 조건③', dbErrors.dbErrorCode('T5 조건③: 근거의 출처가'), 'blocked-approve-evidence-source');
 is('T5 조건④', dbErrors.dbErrorCode('T5 조건④: 선택지 4개가'), 'blocked-approve-choices');
 is('T5 INSERT 거부', dbErrors.dbErrorCode('T5: 문항은 초안으로만 만들 수 있다'), 'errored');
 is('T3', dbErrors.dbErrorCode('T3: 대회가 이미 시작했으므로'), 'blocked-started');
+// 〔2026-12-09 더함〕 T3 에도 **규칙이 아닌 것**이 하나 있다. 그 전 판은 모든 `T3:` 를
+// `blocked-started` 로 적어, 트리거가 대회를 읽지 못한 사고가 「막힘」으로 보였다.
+is('T3 대회를 읽지 못함 → 규칙이 아니다',
+  dbErrors.dbErrorCode('T3: 문항이 속한 대회를 읽을 수 없다 (contest_id=x). 통과시키지 않는다'), 'errored');
+// 〔2026-12-09 더함〕 T1 두 가지. 그 전에는 대회 개최 경로가 **모든** INSERT 실패를
+// `blocked-past-start` 로 적어, 길이 위반도 DB 사고도 「시작 시각」 탓으로 보였다.
+is('T1 과거 시작 시각',
+  dbErrors.dbErrorCode('T1: 대회 시작 시각은 지금 이후여야 한다 (공고 2.2절 3번). starts_at=x, now=y'), 'blocked-past-start');
+is('T1 길이 범위 밖',
+  dbErrors.dbErrorCode('T1: 대회 길이는 6분 이상 24시간 이하여야 한다 (공고 2.2절 3번). 길이=x'), 'blocked-length');
+is('모르는 글 → errored', dbErrors.dbErrorCode('connection terminated unexpectedly'), 'errored');
+is('빈 글 → errored', dbErrors.dbErrorCode(''), 'errored');
 is('T2', dbErrors.dbErrorCode('T2: 이미 시작한 대회의 자료는'), 'blocked-started');
 is('연결 실패', dbErrors.dbErrorCode('could not connect to server'), 'errored');
 is('권한 오류', dbErrors.dbErrorCode('permission denied for table qz_questions'), 'errored');

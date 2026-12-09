@@ -47,8 +47,9 @@ export default async function RootLayout({
             <div className="site-user">
               <span className="muted">
                 {viewer.state === 'ready'
-                  ? // **이메일을 대체값으로 쓰지 않는다** 〔2026-12-08 바로잡음, 검토자 지적〕.
-                    // 그 전 판은 `viewer.displayName || viewer.email` 이었다. 이 머리글은
+                  ? // **이름이 비면 이메일을 대습에 쓰지 않는다** 〔2026-12-08 바로잡음, 검토자 지적〕.
+                    // 그 전 판은 `viewer.displayName || viewer.email` 이었다(그 뒤 `Viewer` 에서
+                    // `email` 자신을 뻐다 — 2026-12-09). 이 머리글은
                     // `children` 을 감싸므로 **순위표 화면에도** 그려지고, `display_name` 은
                     // `NOT NULL` 이지만 빈 문자열을 막지 않는다(`db/schema.sql:74`). 그러면
                     // 순위표 화면의 HTML 에 이메일이 들어간다 — 공고 2.3절 4번이 금지한

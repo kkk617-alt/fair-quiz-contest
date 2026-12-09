@@ -135,6 +135,11 @@ export function AttemptClock({
   }, [attemptId]);
 
   const remaining = elapsed === null ? null : limitSeconds - elapsed;
+  // 이 값은 **안내용**이다. 지각 판정은 DB 가 버리지 않은 경과로 한다(`> 300`).
+  // 화면의 숫자는 1초 눈금(`Math.floor`)이라 `<= 0` 으로도 `< 0` 으로도 **경계를 정확히
+  // 가릴 수 없다** — 정확히 300초는 지각이 아니고, 300.7초는 지각인데 둘 다 `0` 으로
+  // 보인다. 그래서 비교를 고치는 대신 **글에서 단정을 뺐다**
+  // 〔2026-12-09 고침, 고치기 전 판은 커밋 `f392ab2`〕.
   const over = remaining !== null && remaining <= 0;
 
   return (
@@ -143,7 +148,7 @@ export function AttemptClock({
         {remaining === null
           ? '남은 시간을 서버 시각으로 맞추고 있습니다…'
           : over
-            ? '제한 시간이 지났습니다. 지금 내면 지각 제출로 0점 처리됩니다. 문항과 제출 단추는 그대로 쓸 수 있습니다.'
+            ? '제한 시간 300초가 끝나갑니다. 지금 낸 답은 지각으로 처리될 수 있습니다(판정은 서버 시각으로 합니다). 문항과 제출 단추는 그대로 쓸 수 있습니다.'
             : `남은 시간 ${Math.floor(remaining / 60)}분 ${remaining % 60}초 (서버 시각 기준)`}
       </p>
       <p className="muted">

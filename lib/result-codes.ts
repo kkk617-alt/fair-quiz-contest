@@ -49,7 +49,9 @@ export const RESULT_TEXT = {
   'blocked-attempt-questions':
     '막힘: 승인된 문항이 5개 이상 20개 이하일 때만 응시를 시작할 수 있습니다',
   'blocked-own-contest': '막힘: 자기가 만든 대회에는 응시할 수 없습니다',
-  'blocked-no-role': '막힘: 역할이 없는 계정은 응시할 수 없습니다',
+  // 〔2026-12-09 고침〕 이 코드는 **응시와 대회 개최 두 곳**에서 쓴다(`requireProfile`).
+  // 그 전 글은 「응시할 수 없습니다」라 대회 개최 화면에 **응시 문구**가 나갔다.
+  'blocked-no-role': '막힘: 역할이 없는 계정은 이 기능을 쓸 수 없습니다',
 
   // 제출 (공고 2.2절 4번·5번, DESIGN 10.1절 4번)
   'blocked-no-attempt': '막힘: 아직 응시를 시작하지 않았습니다',

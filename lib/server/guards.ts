@@ -102,7 +102,7 @@ export function returnToOf(cause: unknown): string | null {
 /**
  * 예외에서 되돌릴 코드를 꺼낸다. 코드가 없는 예외는 `fallback` 으로 답한다.
  *
- * **모든 GuardError 가 코드를 가지므로**(`blockedAs`·`errored`·`failed` 주석),
+ * **모든 GuardError 가 코드를 가지므로**(`blockedAs`·`errored` 둘뿐이다),
  * `fallback` 으로 떨어지는 것은 **GuardError 가 아닌 예외**뿐이다. 그래서 경로는 기본값에
  * `'blocked-…'` 를 쓰지 않는다 — 규칙이 막은 것이 아닌 것을 「막힘」으로 적지 않는다
  * 〔2026-12-08 바로잡음, 고치기 전 판은 커밋 `2ef4ab5`〕.
@@ -111,10 +111,11 @@ export function codeOf(cause: unknown, fallback: ResultCode = 'errored'): Result
   return cause instanceof GuardError && cause.code ? cause.code : fallback;
 }
 
-/** AI 초안 실패에만 쓴다 (공고 2.6.6항·2.6.4항). */
-export function failed(detail: string, status = 500): GuardError {
-  return new GuardError(`${FAILED}: ${detail}`, status);
-}
+// `failed(detail, status)` 를 **지웠다** 〔2026-12-09, 고치기 전 판은 커밋 `f392ab2`〕.
+// 코드를 담지 않는 GuardError 를 만드는 함수였고, 그것이 하나라도 있으면 위 불변식이
+// 깨진다 — `codeOf` 가 기본값으로 떨어뜨려 「실패」가 「처리하지 못했습니다」로 바뀐다.
+// 호출처가 0개였고, AI 초안 실패는 경로가 `ResultCode` 를 직접 되돌리므로 쓸 자리가 없다.
+// `blocked()` 를 지운 것과 같은 방식이다 — 꼴을 없애 같은 실수를 되풀이할 수 없게 한다.
 
 /** 규칙이 막은 것이 아니라 서버가 처리하지 못한 경우. 예약된 네 낱말을 쓰지 않는다. */
 export function errored(detail: string, status = 500): GuardError {
@@ -146,15 +147,10 @@ export type ProfileContext = UserContext & {
   displayName: string;
 };
 
-/** 로그인만 확인한다. */
-export async function requireUser(): Promise<UserContext> {
-  const viewer = await currentViewer();
-
-  if (viewer.state === 'error') throw errored('잠시 뒤 다시 시도해 주세요');
-  if (viewer.state === 'anonymous') throw blockedAs('blocked-login', '로그인이 필요하다', 401);
-
-  return { userId: viewer.userId, db: serverDb() };
-}
+// `requireUser()` 도 **지웠다** 〔2026-12-09〕. 호출처가 0개였다. 모든 경로는
+// `requireProfile`·`requireRole`·`requireEditableContest`·`requireEditableQuestion`
+// 넷 가운데 하나를 쓴다(DESIGN 5.6.3절 가드 표). `UserContext` 타입은 그 넷의 바탕이라
+// 그대로 둔다.
 
 /**
  * 로그인 + `qz_profiles` 행이 있음. **`role` 의 값은 따지지 않는다.**

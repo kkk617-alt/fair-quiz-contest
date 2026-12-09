@@ -26,11 +26,18 @@ export default async function NewContestPage({ searchParams }: { searchParams: S
   // 로그인은 했으나 출제자가 아니면 「출제자만」. 둘 다 「막힘」으로 시작한다.
   const loginUnknown =
     viewer.state === 'anonymous' || (viewer.state === 'error' && viewer.userId === null);
+  // **역할을 못 읽은 것은 「막힘」이 아니다** 〔2026-12-09 더함, 고치기 전 판은 커밋
+  // `f392ab2`〕. 로그인은 확인됐는데 `qz_profiles` 를 읽지 못한 상태(`state === 'error'`
+  // 이고 `userId` 가 있음)가 그 전에는 「막힘: 출제자만 대회를 열 수 있습니다」로 떨어졌다 —
+  // 규칙이 막은 것이 아니므로 예약된 첫 낱말을 쓰지 않는다(공고 2.4절·2.6.6항).
+  const roleUnknown = viewer.state === 'error' && viewer.userId !== null;
   const resultText = isSetter
     ? resultTextOf(params.result)
     : loginUnknown
       ? RESULT_TEXT['blocked-login']
-      : RESULT_TEXT['blocked-role'];
+      : roleUnknown
+        ? RESULT_TEXT.errored
+        : RESULT_TEXT['blocked-role'];
 
   const defaults = contestFormDefaults();
 
