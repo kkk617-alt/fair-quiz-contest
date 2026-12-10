@@ -7,10 +7,11 @@
 
 ## 앱 주소
 
-**배포 주소(Vercel Production)**: `★ 배포 뒤 채울 것 — 아직 배포하지 않았다`
+**배포 주소(Vercel Production)**: <https://fair-quiz-contest-ten.vercel.app/>
 
-> 이 줄은 Vercel Production 배포가 끝나면 실제 주소로 바꾼다. 공고 4.2절 2번이 README에
-> 앱 주소를 적으라고 요구한다.
+> 공고 4.2절 2번이 README에 앱 주소를 적으라고 요구한다. 2026-12-10에 배포하고
+> 그 주소로 접속해 화면을 받아 확인했다(`docs/EVIDENCE-APP.md` ①). 화면 아래
+> `build-sha` 가 `de5f32e` 로, 올린 커밋과 같다.
 
 ## 쓰는 법
 
