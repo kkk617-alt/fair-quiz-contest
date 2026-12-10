@@ -58,6 +58,8 @@
 > 중간에서 실패했을 때 **앞선 DDL 이 남는다.** 편집기 안에서 `BEGIN`·`COMMIT`·`ROLLBACK`
 > 이 듣는다는 제3자 보고는 있으나 공식 근거가 아니다.
 
+> **편집기는 「마지막으로 줄을 돌려주는 문장」의 결과 하나만 보여 준다** 〔2026-12-10 확인 — E1 1판에서 `SELECT` 를 셋으로 쪼갰더니 앞의 둘이 화면에서 사라졌다. `EVIDENCE-DB.md` ⑪ 라〕. 그러므로 **한 묶음에서 보고 싶은 것은 마지막 한 `SELECT` 에 모아야 한다.** 2부(934~950) 뒤 확인도 그렇게 짠다.
+
 **그래서 추측에 기대지 않는다.** 편집기가 어떻게 보내든 결과가 같아지도록 **직접
 감싼다.** 1부 앞에 `BEGIN;` 한 줄, 뒤에 `COMMIT;` 한 줄을 붙인다. 그러면 53.2.2.1절의 「`BEGIN` 이 있으면 regular transaction block 이 된다」가
 적용되어 **전부 되거나 전부 안 되는 것이 PostgreSQL 쪽에서 보장된다.**
@@ -133,7 +135,16 @@ SELECT (SELECT count(*) FROM pg_class
 
 ### 0.3 남은 실행 위험 둘 — 중단 기준에 걸려 있다
 
-**가. `service_role` 에 `qz_internal` 의 USAGE·EXECUTE 가 없다**
+**가. `service_role` 에 `qz_internal` 의 USAGE·EXECUTE 가 없다** — **〔2026-12-10 닫혔다. 위험이 아니다〕**
+
+> **E9 를 돌려 답이 나왔다.** `service_role` 은 아홉 함수의 소유자가 아니고
+> (`proowner=postgres`), `proacl` 이 `{postgres=X/postgres}` 라 EXECUTE 가 하나도
+> 없고, `qz_internal` 의 USAGE 조차 없다. 그런데도 그 롤로 보낸 UPDATE 에서
+> **T4·T5·T6·T7·T8 다섯이 모두 발화해 거부했다.** 그러므로 PostgreSQL 은 트리거
+> 발화 때 EXECUTE·USAGE 를 **다시 검사하지 않는다.** 909줄의 `GRANT` 는
+> **더하지 않는다** — 접근 제한 설계를 그대로 둔다. 증거: `EVIDENCE-DB.md` ⑩.
+> 아래 본문은 **적용 전에 적어 둔 그대로** 남긴다(무엇을 모르고 어떻게 판단했는지가
+> 보고서의 증거다).
 
 1부는 `qz_internal` 의 권한을 `PUBLIC`·`anon`·`authenticated` 에서 거두고(57줄),
 함수 EXECUTE 도 거둔다(902줄). **`service_role` 에 주는 줄은 없다** — 909줄에 주석으로만
@@ -144,7 +155,7 @@ EXECUTE privilege on the trigger function」이라고만 적고, 발화 때 다�
 적지 않는다. pgsql-hackers 의 논의(2023년 Tom Lane 답글 포함)는 **실행 때는 검사하지
 않는다**는 쪽이고, 「run-time 검사를 넣어야 하는가」가 아직 열린 문제라고 적는다.
 그러므로 **트리거는 돌 것으로 본다.** 다만 **공식 문서가 그 문장을 적지는 않았으므로
-확인 전이고, E9 가 그 시험이다.**
+확인 전이고, E9 가 그 시험이다.** 〔2026-12-10 — E9 를 돌렸고 **그 봄이 맞았다.** 위 쪽지 참고〕
 
 `qz_submit_attempt` 본문이 `qz_internal` 을 **한 번도 부르지 않음**을 확인했다. 명시적
 함수 호출은 실행 때 권한을 검사하므로, 만약 불렀다면 이 위험이 제출 경로까지 번졌을
@@ -154,6 +165,8 @@ EXECUTE privilege on the trigger function」이라고만 적고, 발화 때 다�
 `service_role` 에 권한을 더하는 것은 접근 제한 설계를 건드리는 일이다(CLAUDE.md 4절).
 
 **나. 880줄이 `public` 의 「모든」 함수에서 EXECUTE 를 거둔다**
+
+> 〔2026-12-10 — **E13·E18 가운데 E13 이 닫혔다.** `CREATE TABLE` 이 성공하고 `ensure_rls` 가 실제로 돌았다(`EVIDENCE-DB.md` ⑨). 판정의 근거였던 **E15 는 `△ 부분`** 이고(⑦), **E18 은 아직 돌리지 않았다** — 비밀번호가 필요하다〕
 
 우리 함수뿐 아니라 **Supabase 자신의 함수**(`rls_auto_enable()` 등)에도 걸린다. 그래서
 1부 멈춤에 **E18**(로그인이 되는가)과 **E13**(DDL 이 되는가)이 들어 있다. 이 둘이 막히면
@@ -403,13 +416,13 @@ ALTER TABLE public.qz_responses NO FORCE ROW LEVEL SECURITY;
 | | 적용 전 (2026-12-09 현재) | 적용 후 (채울 칸) |
 |---|---|---|
 | `qz_` 표 | **0개** | **5개** 〔확인함 2026-12-09〕 |
-| RLS | 해당 없음 | 5개 표 모두 `relrowsecurity=true`, 정책 **0개**, `relforcerowsecurity=false`(2부 전) 〔확인함 2026-12-09〕 |
+| RLS | 해당 없음 | 5개 표 모두 `relrowsecurity=true`, 정책 **0개**, **`relforcerowsecurity=true`** 〔2026-12-10 고침 — 2026-12-09 에는 `false`(2부 전)였다. 2부를 적용했고 MCP 로 교차 확인했다: `EVIDENCE-DB.md` ⑫〕 |
 | 트리거 함수 | **0개** | `qz_internal` 에 9개 + `public` 에 RPC 1개 〔확인함 2026-12-09〕 |
 | 트리거 (표에 붙은 것) | **0개** | **9개** — `qz_profiles` 1 · 나머지 네 표 각 2. **표에 한정해 센다**(DB 전체로 세면 Supabase 것까지 21) 〔확인함 2026-12-09〕 |
 | `public` 함수 | Supabase 자신의 것만 | + `qz_submit_attempt` 1개 |
-| 실행한 쓰기 SQL | **0줄** | **1부 487줄 적용됨** 〔2026-12-09, 편집기가 `Success. No rows returned`〕. **2부 5줄은 아직 안 돌렸다** |
+| 실행한 쓰기 SQL | **0줄** | **1부 487줄 적용됨** 〔2026-12-09, 편집기가 `Success. No rows returned`〕 + **2부 5줄 적용됨** 〔2026-12-10, `BEGIN`/`COMMIT` 으로 감싸 돌렸다. 추출은 `schema.sql` 943~947행과 sha16 `3eb610a92f0fbe83` 로 일치〕. 그 밖에 3단계 `qz_profiles` 5줄 INSERT 〔2026-12-09〕 |
 | MCP | `read_only=true` (유지) | 그대로 |
-| E군 | 36건 전부 `☐ 미실행` | **E14·E30 `✔ 통과` · E15 `△ 부분` · 나머지 33건 `☐ 미실행`** 〔2026-12-09〕. 증거는 `docs/EVIDENCE-DB.md` |
+| E군 | 36건 전부 `☐ 미실행` | **E1·E2·E3·E9·E11·E13·E14·E30 `✔ 통과`(8) · E15·E21·E22·E23 `△ 부분`(4) · 나머지 24건 `☐ 미실행`** 〔2026-12-10 고침 — 2026-12-09 에는 「E14·E30 통과 · E15 부분 · 33건 미실행」이었다〕. E21~E23 은 **돌렸으나 출력 원문이 수록되지 않아** 부분이다.〔2026-12-09〕. 증거는 `docs/EVIDENCE-DB.md` |
 
 적용이 끝나면 **`db/schema.sql` 을 실제 DB 에서 내보낸 정의로 다시 만들어 갈아야 한다**
 (DESIGN 4.6절, 공고 2.7.2항). 둘이 어긋나면 **실제 DB 가 기준**이다. 이 파일의 머리말
