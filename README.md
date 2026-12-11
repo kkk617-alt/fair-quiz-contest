@@ -10,8 +10,11 @@
 **배포 주소(Vercel Production)**: <https://fair-quiz-contest-ten.vercel.app/>
 
 > 공고 4.2절 2번이 README에 앱 주소를 적으라고 요구한다. 2026-12-10에 배포하고
-> 그 주소로 접속해 화면을 받아 확인했다(`docs/EVIDENCE-APP.md` ①). 화면 아래
-> `build-sha` 가 `de5f32e` 로, 올린 커밋과 같다.
+> 그 주소로 접속해 화면을 받아 확인했다(`docs/EVIDENCE-APP.md` ①).
+>
+> 화면 아래 `build-sha` 는 **그때 올라가 있는 커밋과 늘 같다** — 2026-12-10 에는
+> `de5f32e`, 2026-12-11 재배포 뒤에는 `b953475` 로 로컬 HEAD·원격 `main`·화면 세 값이
+> 일치하는 것을 확인했다(`docs/EVIDENCE-APP.md` ① 다 · ⑪-가).
 
 ## 쓰는 법
 
