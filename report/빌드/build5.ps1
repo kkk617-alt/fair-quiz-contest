@@ -18,8 +18,8 @@ $doc.Styles.Item(-2).ParagraphFormat.FirstLineIndent=0
 L("5 들여쓰기  표준 첫줄 $($nst.ParagraphFormat.FirstLineIndent) pt")
 L("7 분절방지  Hyphenation=$($doc.AutoHyphenation) HangingPunctuation=$($nst.ParagraphFormat.HangingPunctuation)")
 
-# 그림 — 비율 유지, ER 만 크게
-$최대폭=260.0; $최대높=420.0; $큰그림=1; $그림번호=0; $g=0; $kkk=0; $보고=@()
+# 그림 — 비율 유지. ER(1)과 가로로 긴 화면(7·8·9)은 본문 폭까지
+$최대폭=260.0; $최대높=420.0; $큰그림=@(1,7,8,9); $그림번호=0; $g=0; $kkk=0; $보고=@()
 for($i=1;$i -le $doc.InlineShapes.Count;$i++){
   $sh=$doc.InlineShapes.Item($i)
   if($sh.Type -ne 3 -and $sh.Type -ne 4){ continue }
@@ -28,7 +28,7 @@ for($i=1;$i -le $doc.InlineShapes.Count;$i++){
   if($imgW0 -le 0 -or $imgH0 -le 0){ continue }
   $imgR=$imgH0/$imgW0
   $한계폭=$최대폭; $한계높=$최대높
-  if($그림번호 -eq $큰그림){ $한계폭=440.0; $한계높=640.0 }
+  if($큰그림 -contains $그림번호){ $한계폭=440.0; $한계높=640.0 }
   $imgW=[Math]::Min($한계폭,$imgW0); $imgH=$imgW*$imgR
   if($imgH -gt $한계높){ $imgH=$한계높; $imgW=$imgH/$imgR }
   $sh.LockAspectRatio=-1; $sh.Width=$imgW; $sh.Height=$imgH
